@@ -21,6 +21,7 @@ below. New issues take the next free id.
 - [x] [0001 - Build hello world](0001-build-hello-world.md)
 - [x] [0002 - Nix build](0002-nix-build.md)
 - [x] [0003 - Hash the recipe entirely](0003-hash-recipe-entirely.md)
+- [x] [0004 - Update TODOs](0004-update-todos.md)
 
 ## Issue template
 
