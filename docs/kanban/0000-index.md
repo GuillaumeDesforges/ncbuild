@@ -1,0 +1,45 @@
+# ncbuild kanban
+
+Issues live in this directory, one file per issue, named `$id-$slug.md`
+(e.g. `0001-build-hello-world.md`). When work moves, update the
+`Status:` line in the issue file and move its entry between the columns
+below. New issues take the next free id.
+
+## Next up
+
+(none)
+
+## In progress
+
+(none)
+
+## Backlog
+
+(none)
+
+## Done
+- [x] [0001 - Build hello world](0001-build-hello-world.md)
+
+## Issue template
+
+```markdown
+# $id - $title
+
+Status: Backlog | Next up | In progress | Done
+
+## Problem
+
+What is wrong today, and where in the code.
+
+## Goal
+
+The user-visible outcome.
+
+## Proposed approach
+
+Concrete steps, files to touch, open design questions.
+
+## Acceptance
+
+- [ ] Verifiable criteria.
+```
