@@ -1,0 +1,5 @@
+# Rust
+/target
+
+# env file
+.env

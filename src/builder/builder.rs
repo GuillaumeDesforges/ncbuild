@@ -1,0 +1,161 @@
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+
+use anyhow::{anyhow, Context, Result};
+use bollard::container::LogOutput;
+use bollard::models::{ContainerCreateBody, HostConfig};
+use bollard::query_parameters::{
+    CreateContainerOptionsBuilder, DownloadFromContainerOptionsBuilder, LogsOptionsBuilder,
+    RemoveContainerOptionsBuilder, StartContainerOptions, WaitContainerOptionsBuilder,
+};
+use bollard::Docker;
+use futures_util::StreamExt;
+use log::{debug, info, warn};
+
+use crate::builder::recipe::Recipe;
+use crate::builder::store::Store;
+
+pub struct Builder {
+    pub docker: Docker,
+    pub store: Store,
+    pub builder_image: String,
+    pub keep_containers: bool,
+}
+
+impl Builder {
+    pub async fn build(&self, recipe: &Recipe) -> Result<String> {
+        let recipe_hash = recipe.hash();
+        let output_path = self.store.output_path(recipe);
+        info!("Building {}", recipe.name);
+        info!("Output path: {}", output_path.display());
+
+        let mut container_args = Vec::with_capacity(recipe.args.len() + 1);
+        container_args.push(recipe.executable.clone());
+        container_args.extend(recipe.args.iter().cloned());
+
+        let container_name = format!("ncbuild-{}", recipe_hash);
+        let created = self
+            .docker
+            .create_container(
+                Some(CreateContainerOptionsBuilder::new().name(&container_name).build()),
+                ContainerCreateBody {
+                    image: Some(self.builder_image.clone()),
+                    cmd: Some(container_args),
+                    env: Some(vec!["out=/out".to_string()]),
+                    attach_stdout: Some(true),
+                    attach_stderr: Some(true),
+                    host_config: Some(HostConfig::default()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .with_context(|| format!("failed to create container {}", container_name))?;
+        debug!("Created container {}", created.id);
+
+        let result = self.run_container(&container_name, &output_path).await;
+
+        if !self.keep_containers {
+            debug!("Removing container");
+            if let Err(err) = self
+                .docker
+                .remove_container(
+                    container_name.as_str(),
+                    Some(RemoveContainerOptionsBuilder::new().force(true).build()),
+                )
+                .await
+            {
+                warn!("Failed to remove container {}: {}", created.id, err);
+            }
+        }
+
+        result.map(|_| output_path.display().to_string())
+    }
+
+    async fn run_container(&self, container_name: &str, output_path: &Path) -> Result<()> {
+        self.docker
+            .start_container(container_name, None::<StartContainerOptions>)
+            .await
+            .with_context(|| format!("failed to start container {}", container_name))?;
+
+        let mut wait_stream = self.docker.wait_container(
+            container_name,
+            Some(WaitContainerOptionsBuilder::new().condition("not-running").build()),
+        );
+        let response = wait_stream
+            .next()
+            .await
+            .ok_or_else(|| anyhow!("container wait stream ended unexpectedly"))??;
+        if response.status_code != 0 {
+            return Err(anyhow!(
+                "Container exited with status {}",
+                response.status_code
+            ));
+        }
+
+        self.print_container_logs(container_name).await;
+
+        // Copy the output from the container to the host's store.
+        let mut download_stream = self.docker.download_from_container(
+            container_name,
+            Some(DownloadFromContainerOptionsBuilder::new().path("/out").build()),
+        );
+        let mut tar_bytes = Vec::new();
+        while let Some(chunk) = download_stream.next().await {
+            tar_bytes.extend_from_slice(&chunk.context("failed to download output")?);
+        }
+
+        std::fs::create_dir_all(self.store.store_path())
+            .with_context(|| format!("failed to create {}", self.store.store_path()))?;
+        extract_tar_to(&tar_bytes, output_path)
+    }
+
+    async fn print_container_logs(&self, container_name: &str) {
+        let mut logs_stream = self.docker.logs(
+            container_name,
+            Some(
+                LogsOptionsBuilder::new()
+                    .stdout(true)
+                    .stderr(true)
+                    .tail("all")
+                    .build(),
+            ),
+        );
+        while let Some(msg) = logs_stream.next().await {
+            match msg {
+                Ok(LogOutput::StdOut { message }) => {
+                    print!("{}", String::from_utf8_lossy(&message));
+                }
+                Ok(LogOutput::StdErr { message }) => {
+                    eprint!("{}", String::from_utf8_lossy(&message));
+                }
+                Ok(_) => {}
+                Err(err) => warn!("Failed to read container logs: {}", err),
+            }
+        }
+    }
+}
+
+/// Extract a tar archive as returned by the Docker API into `dest`.
+/// The archive members are prefixed with the basename of the requested
+/// path, which is stripped so the content lands directly in `dest`.
+fn extract_tar_to(tar_bytes: &[u8], dest: &Path) -> Result<()> {
+    std::fs::create_dir_all(dest).with_context(|| format!("failed to create {:?}", dest))?;
+    let mut archive = tar::Archive::new(Cursor::new(tar_bytes));
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        let path = entry.path()?.to_path_buf();
+        if path.to_str() == Some("pax_global_header") {
+            continue;
+        }
+        let relative: PathBuf = path.components().skip(1).collect();
+        if relative.as_os_str().is_empty() {
+            // The root directory entry of the archive.
+            continue;
+        }
+        let destination = dest.join(&relative);
+        entry
+            .unpack(&destination)
+            .with_context(|| format!("failed to extract {:?}", relative))?;
+    }
+    Ok(())
+}
