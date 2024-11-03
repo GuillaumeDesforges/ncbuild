@@ -20,7 +20,9 @@ impl Recipe {
     }
 
     pub fn hash(&self) -> String {
-        let summary = format!("{}{}", self.name, self.executable);
-        hex::encode(Sha256::digest(summary.as_bytes()))[..16].to_string()
+        // serde_json serializes struct fields in declaration order, making
+        // this hash stable for a given recipe definition.
+        let canonical = serde_json::to_string(self).expect("recipe serialization cannot fail");
+        hex::encode(Sha256::digest(canonical.as_bytes()))
     }
 }
