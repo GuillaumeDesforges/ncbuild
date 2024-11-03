@@ -1,5 +1,8 @@
 # Rust
 /target
 
+# Nix
+result
+
 # env file
 .env
