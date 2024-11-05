@@ -9,14 +9,14 @@ use crate::builder::store::Store;
 const RECIPE_FILENAME: &str = "ncbuild.json";
 const STORE_PATH: &str = "/tmp/ncbuild/";
 
-pub fn build_cwd() {
-    if let Err(err) = build_cwd_inner() {
+pub fn build_cwd(keep_containers: bool) {
+    if let Err(err) = build_cwd_inner(keep_containers) {
         eprintln!("{:?}", err);
         exit(1);
     }
 }
 
-fn build_cwd_inner() -> Result<()> {
+fn build_cwd_inner(keep_containers: bool) -> Result<()> {
     let recipe = Recipe::from_file(RECIPE_FILENAME)?;
 
     let docker = Docker::connect_with_defaults().context("failed to connect to Docker")?;
@@ -26,12 +26,10 @@ fn build_cwd_inner() -> Result<()> {
             store_path: STORE_PATH.to_string(),
         },
         docker,
-        keep_containers: false,
+        keep_containers,
     };
 
-    let runtime = tokio::runtime::Runtime::new()?;
-
-    let output_path = runtime.block_on(builder.build(&recipe))?;
+    let output_path = tokio::runtime::Runtime::new()?.block_on(builder.build(&recipe))?;
 
     println!("{}", output_path);
     Ok(())

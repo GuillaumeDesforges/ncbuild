@@ -9,6 +9,9 @@ pub struct Recipe {
     pub name: String,
     /// The Docker image to use to build the output within
     pub build_docker_image: String,
+    /// Inputs
+    #[serde(default)]
+    pub inputs: Vec<String>,
     /// The executable to run within the Docker container
     pub executable: String,
     /// The arguments to pass to the executable

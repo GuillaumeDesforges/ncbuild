@@ -12,12 +12,29 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     /// Build the project
-    Build,
+    Build {
+        /// Enable debug mode
+        #[arg(long)]
+        debug: bool,
+        /// Keep containers on failure
+        #[arg(long)]
+        keep_containers: bool,
+    },
 }
 
 pub fn run() {
     let cli = Cli::parse();
     match cli.command {
-        Commands::Build => build::build_cwd(),
+        Commands::Build {
+            debug,
+            keep_containers,
+        } => {
+            let default_level = if debug { "debug" } else { "info" };
+            env_logger::Builder::from_env(
+                env_logger::Env::default().default_filter_or(default_level),
+            )
+            .init();
+            build::build_cwd(keep_containers);
+        }
     }
 }

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
 use bollard::container::LogOutput;
-use bollard::models::{ContainerCreateBody, HostConfig};
+use bollard::models::{ContainerCreateBody, HostConfig, Mount, MountTypeEnum};
 use bollard::query_parameters::{
     CreateContainerOptionsBuilder, CreateImageOptionsBuilder, DownloadFromContainerOptionsBuilder,
     LogsOptionsBuilder, RemoveContainerOptionsBuilder, StartContainerOptions,
@@ -26,19 +26,17 @@ impl Builder {
     pub async fn build(&self, recipe: &Recipe) -> Result<String> {
         let recipe_hash = recipe.hash();
         let output_path = self.store.output_path(recipe);
+        let output_path_str = output_path
+            .to_str()
+            .ok_or_else(|| anyhow!("output path is not valid UTF-8: {:?}", output_path))?;
         info!("Building {}", recipe.name);
-        info!("Output path: {}", output_path.display());
+        info!("Output path: {}", output_path_str);
 
         let mut container_args = Vec::with_capacity(recipe.args.len() + 1);
         container_args.push(recipe.executable.clone());
         container_args.extend(recipe.args.iter().cloned());
 
-        if self
-            .docker
-            .inspect_image(&recipe.build_docker_image)
-            .await
-            .is_ok()
-        {
+        if self.docker.inspect_image(&recipe.build_docker_image).await.is_ok() {
             debug!("Image {} already present locally", recipe.build_docker_image);
         } else {
             info!("Pulling image {}", recipe.build_docker_image);
@@ -61,6 +59,18 @@ impl Builder {
             }
         }
 
+        let mounts: Vec<Mount> = recipe
+            .inputs
+            .iter()
+            .map(|input| Mount {
+                target: Some(input.clone()),
+                source: Some(input.clone()),
+                typ: Some(MountTypeEnum::BIND),
+                read_only: Some(true),
+                ..Default::default()
+            })
+            .collect();
+
         let container_name = format!("ncbuild-{}", recipe_hash);
         let created = self
             .docker
@@ -69,10 +79,13 @@ impl Builder {
                 ContainerCreateBody {
                     image: Some(recipe.build_docker_image.clone()),
                     cmd: Some(container_args),
-                    env: Some(vec!["out=/out".to_string()]),
+                    env: Some(vec![format!("out={}", output_path_str)]),
                     attach_stdout: Some(true),
                     attach_stderr: Some(true),
-                    host_config: Some(HostConfig::default()),
+                    host_config: Some(HostConfig {
+                        mounts: Some(mounts),
+                        ..Default::default()
+                    }),
                     ..Default::default()
                 },
             )
@@ -80,9 +93,13 @@ impl Builder {
             .with_context(|| format!("failed to create container {}", container_name))?;
         debug!("Created container {}", created.id);
 
-        let result = self.run_container(&container_name, &output_path).await;
+        let result = self
+            .run_container(&container_name, &created.id, &output_path)
+            .await;
 
-        if !self.keep_containers {
+        if result.is_err() && self.keep_containers {
+            warn!("Keeping container {}", created.id);
+        } else {
             debug!("Removing container");
             if let Err(err) = self
                 .docker
@@ -96,7 +113,7 @@ impl Builder {
             }
         }
 
-        result.map(|_| output_path.display().to_string())
+        result.map(|_| output_path_str.to_string())
     }
 
     /// The `platform` parameter of the image pull API must be an explicit
@@ -113,11 +130,16 @@ impl Builder {
         Ok(format!("{}/{}", os, arch))
     }
 
-    async fn run_container(&self, container_name: &str, output_path: &Path) -> Result<()> {
+    async fn run_container(
+        &self,
+        container_name: &str,
+        container_id: &str,
+        output_path: &Path,
+    ) -> Result<()> {
         self.docker
             .start_container(container_name, None::<StartContainerOptions>)
             .await
-            .with_context(|| format!("failed to start container {}", container_name))?;
+            .with_context(|| format!("failed to start container {}", container_id))?;
 
         let mut wait_stream = self.docker.wait_container(
             container_name,
@@ -139,7 +161,11 @@ impl Builder {
         // Copy the output from the container to the host's store.
         let mut download_stream = self.docker.download_from_container(
             container_name,
-            Some(DownloadFromContainerOptionsBuilder::new().path("/out").build()),
+            Some(
+                DownloadFromContainerOptionsBuilder::new()
+                    .path(output_path.to_str().expect("output path is valid UTF-8"))
+                    .build(),
+            ),
         );
         let mut tar_bytes = Vec::new();
         while let Some(chunk) = download_stream.next().await {
