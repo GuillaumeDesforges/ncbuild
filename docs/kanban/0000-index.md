@@ -22,6 +22,7 @@ below. New issues take the next free id.
 - [x] [0002 - Nix build](0002-nix-build.md)
 - [x] [0003 - Hash the recipe entirely](0003-hash-recipe-entirely.md)
 - [x] [0004 - Update TODOs](0004-update-todos.md)
+- [x] [0005 - Integration test](0005-integration-test.md)
 
 ## Issue template
 
