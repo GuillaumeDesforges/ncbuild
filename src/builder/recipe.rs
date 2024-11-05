@@ -5,8 +5,13 @@ use std::fs::File;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Recipe {
+    /// The name of the recipe
     pub name: String,
+    /// The Docker image to use to build the output within
+    pub build_docker_image: String,
+    /// The executable to run within the Docker container
     pub executable: String,
+    /// The arguments to pass to the executable
     #[serde(default)]
     pub args: Vec<String>,
 }

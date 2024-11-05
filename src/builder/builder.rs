@@ -5,8 +5,9 @@ use anyhow::{anyhow, Context, Result};
 use bollard::container::LogOutput;
 use bollard::models::{ContainerCreateBody, HostConfig};
 use bollard::query_parameters::{
-    CreateContainerOptionsBuilder, DownloadFromContainerOptionsBuilder, LogsOptionsBuilder,
-    RemoveContainerOptionsBuilder, StartContainerOptions, WaitContainerOptionsBuilder,
+    CreateContainerOptionsBuilder, CreateImageOptionsBuilder, DownloadFromContainerOptionsBuilder,
+    LogsOptionsBuilder, RemoveContainerOptionsBuilder, StartContainerOptions,
+    WaitContainerOptionsBuilder,
 };
 use bollard::Docker;
 use futures_util::StreamExt;
@@ -18,7 +19,6 @@ use crate::builder::store::Store;
 pub struct Builder {
     pub docker: Docker,
     pub store: Store,
-    pub builder_image: String,
     pub keep_containers: bool,
 }
 
@@ -33,13 +33,41 @@ impl Builder {
         container_args.push(recipe.executable.clone());
         container_args.extend(recipe.args.iter().cloned());
 
+        if self
+            .docker
+            .inspect_image(&recipe.build_docker_image)
+            .await
+            .is_ok()
+        {
+            debug!("Image {} already present locally", recipe.build_docker_image);
+        } else {
+            info!("Pulling image {}", recipe.build_docker_image);
+            let platform = self.default_platform().await?;
+            let mut pull_stream = self.docker.create_image(
+                Some(
+                    CreateImageOptionsBuilder::new()
+                        .from_image(&recipe.build_docker_image)
+                        .platform(&platform)
+                        .build(),
+                ),
+                None,
+                None,
+            );
+            while let Some(msg) = pull_stream.next().await {
+                let msg = msg.context("failed to pull image")?;
+                if let Some(status) = msg.status {
+                    eprintln!("{}", status);
+                }
+            }
+        }
+
         let container_name = format!("ncbuild-{}", recipe_hash);
         let created = self
             .docker
             .create_container(
                 Some(CreateContainerOptionsBuilder::new().name(&container_name).build()),
                 ContainerCreateBody {
-                    image: Some(self.builder_image.clone()),
+                    image: Some(recipe.build_docker_image.clone()),
                     cmd: Some(container_args),
                     env: Some(vec!["out=/out".to_string()]),
                     attach_stdout: Some(true),
@@ -69,6 +97,20 @@ impl Builder {
         }
 
         result.map(|_| output_path.display().to_string())
+    }
+
+    /// The `platform` parameter of the image pull API must be an explicit
+    /// non-empty value: an empty platform makes the daemon resolve every
+    /// platform of the manifest list.
+    async fn default_platform(&self) -> Result<String> {
+        let version = self
+            .docker
+            .version()
+            .await
+            .context("failed to read Docker version")?;
+        let os = version.os.unwrap_or_else(|| "linux".to_string());
+        let arch = version.arch.unwrap_or_else(|| "amd64".to_string());
+        Ok(format!("{}/{}", os, arch))
     }
 
     async fn run_container(&self, container_name: &str, output_path: &Path) -> Result<()> {
