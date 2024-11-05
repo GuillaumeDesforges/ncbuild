@@ -23,6 +23,7 @@ below. New issues take the next free id.
 - [x] [0003 - Hash the recipe entirely](0003-hash-recipe-entirely.md)
 - [x] [0004 - Update TODOs](0004-update-todos.md)
 - [x] [0005 - Integration test](0005-integration-test.md)
+- [x] [0006 - Set the build Docker image in the recipe](0006-build-docker-image-in-recipe.md)
 
 ## Issue template
 
