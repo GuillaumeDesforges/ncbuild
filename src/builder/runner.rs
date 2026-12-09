@@ -21,16 +21,20 @@ pub enum Endpoint {
 ///
 /// - `docker`: the default connection (`DOCKER_HOST` or `/var/run/docker.sock`)
 /// - `orbstack`: `$HOME/.orbstack/run/docker.sock`
-/// - `colima`: `$HOME/.colima/default/docker.sock` (the `default` context)
+/// - `colima`: `$HOME/.colima/default/docker.sock` (the `default` profile)
 /// - `podman`: `$XDG_RUNTIME_DIR/podman/podman.sock`
 /// - `unix:///path/to/socket`: an explicit socket
 ///
 /// Configured sockets are validated to exist so that a misconfigured
 /// runner fails before any image is pulled.
 pub fn resolve(runner: Option<&str>) -> Result<Endpoint> {
-    let home = std::env::var_os("HOME");
-    let xdg_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+    let home = non_empty_var("HOME");
+    let xdg_runtime_dir = non_empty_var("XDG_RUNTIME_DIR");
     resolve_with(runner, home.as_deref().map(Path::new), xdg_runtime_dir.as_deref().map(Path::new))
+}
+
+fn non_empty_var(key: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(key).filter(|value| !value.is_empty())
 }
 
 fn resolve_with(
@@ -41,27 +45,36 @@ fn resolve_with(
     let Some(runner) = runner else {
         return Ok(Endpoint::Default);
     };
-    let (socket, daemon) = match runner {
+    let (socket, daemon, running_hint) = match runner {
         "docker" => return Ok(Endpoint::Default),
         "orbstack" => (
             home.ok_or_else(|| anyhow!("HOME is not set: cannot locate the orbstack socket"))?
                 .join(".orbstack/run/docker.sock"),
             "OrbStack",
+            "is OrbStack running?",
         ),
         "colima" => (
             home.ok_or_else(|| anyhow!("HOME is not set: cannot locate the colima socket"))?
                 .join(".colima/default/docker.sock"),
             "colima",
+            "is colima running? ncbuild always connects to the 'default' profile",
         ),
         "podman" => (
             xdg_runtime_dir
                 .ok_or_else(|| anyhow!("XDG_RUNTIME_DIR is not set: cannot locate the podman socket"))?
                 .join("podman/podman.sock"),
             "podman",
+            "is podman running?",
         ),
         other => {
             if let Some(path) = other.strip_prefix("unix://") {
-                (PathBuf::from(path), "the configured daemon")
+                if !Path::new(path).is_absolute() {
+                    return Err(anyhow!(
+                        "unix:// runner path must be absolute, got {}: use unix:///full/path/to/socket",
+                        other
+                    ));
+                }
+                (PathBuf::from(path), "the configured daemon", "is the configured daemon running?")
             } else {
                 return Err(anyhow!(
                     "unknown runner {}: expected one of docker, orbstack, colima, podman, or unix:///path/to/socket",
@@ -70,14 +83,14 @@ fn resolve_with(
             }
         }
     };
-    validate_socket(&socket, daemon)?;
+    validate_socket(&socket, daemon, running_hint)?;
     Ok(Endpoint::UnixSocket(socket))
 }
 
 /// Fail early and actionably when the socket is missing or not a socket.
-fn validate_socket(path: &Path, daemon: &str) -> Result<()> {
+fn validate_socket(path: &Path, daemon: &str, running_hint: &str) -> Result<()> {
     let metadata = std::fs::metadata(path)
-        .map_err(|_| anyhow!("{daemon} socket not found at {}: is {daemon} running?", path.display()))?;
+        .map_err(|_| anyhow!("{daemon} socket not found at {}: {running_hint}", path.display()))?;
     if !metadata.file_type().is_socket() {
         return Err(anyhow!(
             "{} is not a unix socket: check the runner configuration",
@@ -191,6 +204,55 @@ mod tests {
         assert_eq!(
             resolve_with(Some(&runner), Some(&home()), None).unwrap(),
             Endpoint::UnixSocket(socket)
+        );
+    }
+
+    #[test]
+    fn relative_unix_socket_path_is_rejected() {
+        // The classic two-slash DOCKER_HOST typo would silently resolve
+        // against the current working directory.
+        let err = resolve_with(Some("unix://var/run/docker.sock"), Some(&home()), None).unwrap_err();
+        assert!(err.to_string().contains("must be absolute"));
+    }
+
+    #[test]
+    fn empty_unix_socket_path_is_rejected() {
+        let err = resolve_with(Some("unix://"), Some(&home()), None).unwrap_err();
+        assert!(err.to_string().contains("must be absolute"));
+    }
+
+    #[test]
+    fn missing_colima_socket_mentions_profile() {
+        let err = resolve_with(Some("colima"), Some(&home()), None).unwrap_err();
+        assert!(err.to_string().contains("'default' profile"));
+    }
+
+    #[test]
+    fn resolve_without_runner_uses_default() {
+        assert_eq!(resolve(None).unwrap(), Endpoint::Default);
+    }
+
+    #[test]
+    fn resolve_reads_home_from_env() {
+        // env::set_var is process-global: serialize env-dependent tests.
+        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = ENV_LOCK.lock().unwrap();
+
+        let home = temp_dir_for("resolve-env");
+        std::fs::create_dir_all(home.join(".orbstack/run")).unwrap();
+        UnixListener::bind(home.join(".orbstack/run/docker.sock")).unwrap();
+
+        let previous_home = std::env::var_os("HOME");
+        unsafe { std::env::set_var("HOME", &home) };
+        let result = resolve(Some("orbstack"));
+        match previous_home {
+            Some(home) => unsafe { std::env::set_var("HOME", home) },
+            None => unsafe { std::env::remove_var("HOME") },
+        }
+
+        assert_eq!(
+            result.unwrap(),
+            Endpoint::UnixSocket(home.join(".orbstack/run/docker.sock"))
         );
     }
 
