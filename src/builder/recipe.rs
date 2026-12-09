@@ -17,6 +17,32 @@ pub struct Recipe {
     /// The arguments to pass to the executable
     #[serde(default)]
     pub args: Vec<String>,
+    /// The OCI runner to run the build with: a well-known runner name
+    /// ("docker", "orbstack", "colima", "podman") or an explicit unix
+    /// socket ("unix:///path/to/socket"). None uses the default Docker
+    /// connection.
+    ///
+    /// This is machine-local configuration: it does not take part in the
+    /// recipe hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner: Option<String>,
+}
+
+/// The fields of `Recipe` that define what a build produces. `Recipe::hash`
+/// serializes this view so that machine-local settings (e.g. `runner`)
+/// cannot change output paths.
+///
+/// Fields are mirrored by hand instead of serializing `Recipe` and removing
+/// local keys, because `serde_json::Value` reorders keys and would change
+/// every existing recipe hash. New recipe fields must be added here if and
+/// only if they affect the build output.
+#[derive(Serialize)]
+struct RecipeHashView<'a> {
+    name: &'a str,
+    build_docker_image: &'a str,
+    inputs: &'a [String],
+    executable: &'a str,
+    args: &'a [String],
 }
 
 impl Recipe {
@@ -30,7 +56,66 @@ impl Recipe {
     pub fn hash(&self) -> String {
         // serde_json serializes struct fields in declaration order, making
         // this hash stable for a given recipe definition.
-        let canonical = serde_json::to_string(self).expect("recipe serialization cannot fail");
+        let canonical = serde_json::to_string(&RecipeHashView {
+            name: &self.name,
+            build_docker_image: &self.build_docker_image,
+            inputs: &self.inputs,
+            executable: &self.executable,
+            args: &self.args,
+        })
+        .expect("recipe serialization cannot fail");
         hex::encode(Sha256::digest(canonical.as_bytes()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hello_recipe() -> Recipe {
+        Recipe {
+            name: "hello".to_string(),
+            build_docker_image: "alpine".to_string(),
+            inputs: Vec::new(),
+            executable: "/bin/sh".to_string(),
+            args: Vec::new(),
+            runner: None,
+        }
+    }
+
+    #[test]
+    fn hash_is_stable() {
+        // Pins the hash format: field order and canonical JSON shape.
+        // If this test breaks, every recipe output path changes.
+        assert_eq!(
+            hello_recipe().hash(),
+            "6bd851f38ec7e8f9a89ebdf60f48145ae3a43d69325be6d1bfd9e0f1b5865294"
+        );
+    }
+
+    #[test]
+    fn runner_does_not_change_hash() {
+        let mut recipe = hello_recipe();
+        let without_runner = recipe.hash();
+        recipe.runner = Some("orbstack".to_string());
+        assert_eq!(recipe.hash(), without_runner);
+    }
+
+    #[test]
+    fn parses_recipe_without_runner() {
+        let recipe: Recipe = serde_json::from_str(
+            r#"{"name":"hello","build_docker_image":"alpine","executable":"/bin/sh"}"#,
+        )
+        .expect("valid recipe");
+        assert_eq!(recipe.runner, None);
+    }
+
+    #[test]
+    fn parses_recipe_with_runner() {
+        let recipe: Recipe = serde_json::from_str(
+            r#"{"name":"hello","build_docker_image":"alpine","executable":"/bin/sh","runner":"colima"}"#,
+        )
+        .expect("valid recipe");
+        assert_eq!(recipe.runner.as_deref(), Some("colima"));
     }
 }
