@@ -1,6 +1,6 @@
 # 0008 - Let a project decide which OCI runner to use
 
-Status: Next up
+Status: In progress
 
 ## Problem
 
@@ -41,12 +41,24 @@ socket/endpoint.
 
 ## Open questions
 
-- Where does the setting belong: recipe file, a project-level settings
-  file (e.g. `ncbuild.settings.json`), a CLI flag `--runner`, or all
-  three with a defined precedence (flag > settings > recipe > default)?
-- Auto-detect an available runner when none is configured, or keep
-  `connect_with_defaults`?
-- Do remote endpoints (ssh, tcp) need to work in this issue or later?
+- ~~Where does the setting belong?~~ Decided: an optional `runner` field
+  in `ncbuild.json`. No CLI flag or settings file for now.
+- ~~Auto-detect a runner when none is configured?~~ Decided: no. Keep
+  `connect_with_defaults` (honors `DOCKER_HOST`) so behavior is
+  unchanged.
+- Remote endpoints (ssh, tcp): out of scope for this issue; the explicit
+  socket form keeps the door open.
+
+## Vertical slices
+
+- Slice A (independent): parse the optional `runner` field in `Recipe`,
+  exclude it from `Recipe::hash()`, default behavior unchanged.
+- Slice B (independent): runner name to endpoint resolution
+  (docker/orbstack/colima/podman + explicit socket), existence check,
+  clear errors, unit tests.
+- Slice C (depends on A + B): wire resolution into the connection in
+  `cli/build.rs`, end-to-end build.
+- Slice D (depends on C): README + example update.
 
 ## Acceptance
 

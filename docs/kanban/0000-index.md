@@ -7,11 +7,11 @@ below. New issues take the next free id.
 
 ## Next up
 
-- [ ] [0008 - Let a project decide which OCI runner to use](0008-configurable-oci-runner.md)
+(none)
 
 ## In progress
 
-(none)
+- [ ] [0008 - Let a project decide which OCI runner to use](0008-configurable-oci-runner.md)
 
 ## Backlog
 
