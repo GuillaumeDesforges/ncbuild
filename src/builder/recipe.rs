@@ -22,20 +22,21 @@ pub struct Recipe {
     /// socket ("unix:///path/to/socket"). None uses the default Docker
     /// connection.
     ///
-    /// This is machine-local configuration: it does not take part in the
-    /// recipe hash.
+    /// The runner does not change what the build produces, so it does
+    /// not take part in the recipe hash.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner: Option<String>,
 }
 
 /// The fields of `Recipe` that define what a build produces. `Recipe::hash`
-/// serializes this view so that machine-local settings (e.g. `runner`)
-/// cannot change output paths.
+/// serializes this view so that fields which do not affect the output
+/// (e.g. `runner`) cannot change store paths.
 ///
 /// Fields are mirrored by hand instead of serializing `Recipe` and removing
 /// local keys, because `serde_json::Value` reorders keys and would change
 /// every existing recipe hash. New recipe fields must be added here if and
-/// only if they affect the build output.
+/// only if they affect the build output; `hash_view_covers_recipe` enforces
+/// this at test time.
 #[derive(Serialize)]
 struct RecipeHashView<'a> {
     name: &'a str,
@@ -91,6 +92,39 @@ mod tests {
             hello_recipe().hash(),
             "6bd851f38ec7e8f9a89ebdf60f48145ae3a43d69325be6d1bfd9e0f1b5865294"
         );
+    }
+
+    #[test]
+    fn hash_view_covers_recipe() {
+        // Guards the hand-mirrored view: a new output-affecting Recipe
+        // field that is forgotten in RecipeHashView would silently stop
+        // changing the hash, colliding distinct recipes on one store
+        // path. Compare serialized key sets, minus the fields that are
+        // deliberately excluded from the hash.
+        let mut recipe = hello_recipe();
+        recipe.runner = Some("docker".to_string());
+        let recipe_keys: Vec<String> = serde_json::to_value(&recipe)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|k| *k != "runner")
+            .cloned()
+            .collect();
+        let view_keys: Vec<String> = serde_json::to_value(RecipeHashView {
+            name: &recipe.name,
+            build_docker_image: &recipe.build_docker_image,
+            inputs: &recipe.inputs,
+            executable: &recipe.executable,
+            args: &recipe.args,
+        })
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+        assert_eq!(recipe_keys, view_keys);
     }
 
     #[test]
