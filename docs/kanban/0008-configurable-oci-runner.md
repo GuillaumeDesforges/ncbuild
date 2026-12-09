@@ -1,6 +1,6 @@
 # 0008 - Let a project decide which OCI runner to use
 
-Status: In progress
+Status: Done
 
 ## Problem
 
@@ -62,9 +62,27 @@ socket/endpoint.
 
 ## Acceptance
 
-- [ ] A project can select `docker`, `orbstack`, `colima` or `podman` in
+- [x] A project can select `docker`, `orbstack`, `colima` or `podman` in
       its config and `ncbuild build` runs against that daemon
-- [ ] With no `runner` configured, behavior is identical to today
-- [ ] An unknown runner name or missing socket produces a clear error
-- [ ] The recipe hash is unchanged by the `runner` field (unit test)
-- [ ] Unit tests for runner-to-endpoint resolution
+- [x] With no `runner` configured, behavior is identical to today
+- [x] An unknown runner name or missing socket produces a clear error
+- [x] The recipe hash is unchanged by the `runner` field (unit test)
+- [x] Unit tests for runner-to-endpoint resolution
+
+## Result
+
+Implemented in slices A-D (see Vertical slices), each adversarially
+reviewed (two rounds, 0 critical/0 high; all medium findings fixed).
+`runner` is an optional `ncbuild.json` field; `docker` and unset mean
+the default connection. The daemon is probed (`negotiate_version`)
+before the first pull, so dead sockets and API version mismatches fail
+with the endpoint named.
+
+Follow-ups (not blocking, candidate future issues):
+
+- remote endpoints (`ssh://`, `tcp://`) — the `unix://` form keeps the
+  door open
+- non-default colima profiles: ncbuild always connects to the
+  `default` profile; the error message says so
+- the store path hash covers recipe fields but not input contents:
+  changing an input's content does not change the output path

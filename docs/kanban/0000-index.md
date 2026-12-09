@@ -11,7 +11,7 @@ below. New issues take the next free id.
 
 ## In progress
 
-- [ ] [0008 - Let a project decide which OCI runner to use](0008-configurable-oci-runner.md)
+(none)
 
 ## Backlog
 
@@ -27,6 +27,7 @@ below. New issues take the next free id.
 - [x] [0005 - Integration test](0005-integration-test.md)
 - [x] [0006 - Set the build Docker image in the recipe](0006-build-docker-image-in-recipe.md)
 - [x] [0007 - Mount inputs](0007-mount-inputs.md)
+- [x] [0008 - Let a project decide which OCI runner to use](0008-configurable-oci-runner.md)
 
 ## Issue template
 
