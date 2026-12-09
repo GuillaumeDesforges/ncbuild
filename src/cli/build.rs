@@ -24,7 +24,16 @@ pub fn build_cwd(keep_containers: bool) {
 fn build_cwd_inner(keep_containers: bool) -> Result<()> {
     let recipe = Recipe::from_file(RECIPE_FILENAME)?;
 
-    let docker = connect(&recipe)?;
+    let (docker, endpoint) = connect(&recipe)?;
+
+    let runtime = tokio::runtime::Runtime::new()?;
+    // Probe the daemon now rather than at the first pull: a present but
+    // dead socket would otherwise surface as an unrelated image error.
+    // This also downgrades the client API version to what the daemon
+    // supports.
+    let docker = runtime
+        .block_on(docker.negotiate_version())
+        .with_context(|| format!("failed to reach {endpoint}: is the daemon running?"))?;
 
     let builder = Builder {
         store: Store {
@@ -34,26 +43,33 @@ fn build_cwd_inner(keep_containers: bool) -> Result<()> {
         keep_containers,
     };
 
-    let output_path = tokio::runtime::Runtime::new()?.block_on(builder.build(&recipe))?;
+    let output_path = runtime.block_on(builder.build(&recipe))?;
 
     println!("{}", output_path);
     Ok(())
 }
 
 /// Connect to the daemon the recipe's runner selects.
-fn connect(recipe: &Recipe) -> Result<Docker> {
+/// Returns the client and a human description of the endpoint for
+/// error reporting.
+fn connect(recipe: &Recipe) -> Result<(Docker, String)> {
     match runner::resolve(recipe.runner.as_deref())? {
         Endpoint::Default => {
-            info!("Runner: default Docker connection (DOCKER_HOST or the local Docker socket)");
-            Docker::connect_with_defaults().context("failed to connect to Docker")
+            let description =
+                "the default Docker connection (DOCKER_HOST or the local Docker socket)".to_string();
+            info!("Runner: {description}");
+            let docker =
+                Docker::connect_with_defaults().context("failed to connect to Docker")?;
+            Ok((docker, description))
         }
         Endpoint::UnixSocket(path) => {
             info!("Runner socket: {}", path.display());
             let path = path
                 .to_str()
                 .ok_or_else(|| anyhow!("runner socket path is not valid UTF-8: {:?}", path))?;
-            Docker::connect_with_socket(path, RUNNER_TIMEOUT_SECONDS, API_DEFAULT_VERSION)
-                .with_context(|| format!("failed to connect to runner socket {}", path))
+            let docker = Docker::connect_with_socket(path, RUNNER_TIMEOUT_SECONDS, API_DEFAULT_VERSION)
+                .with_context(|| format!("failed to set up the runner socket {}", path))?;
+            Ok((docker, format!("runner socket {}", path)))
         }
     }
 }
@@ -85,7 +101,19 @@ mod tests {
         let runner = Some(format!("unix://{}", socket.display()));
         // connect() resolves, validates and builds the Docker client; it
         // does not talk to the daemon, so a bare socket is enough.
-        connect(&recipe_with_runner(runner.as_deref())).expect("connects to an existing socket");
+        let (docker, description) =
+            connect(&recipe_with_runner(runner.as_deref())).expect("connects to an existing socket");
+
+        // The client must target the configured socket, not silently fall
+        // back to the default connection: Docker's Debug output carries the
+        // client address.
+        let socket_str = socket.to_str().expect("test socket path is UTF-8");
+        let debug = format!("{:?}", docker);
+        assert!(
+            debug.contains(socket_str),
+            "client should target {socket_str}, debug output: {debug}"
+        );
+        assert_eq!(description, format!("runner socket {}", socket_str));
     }
 
     #[test]
