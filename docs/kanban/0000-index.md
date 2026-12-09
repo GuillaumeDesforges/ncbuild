@@ -7,7 +7,7 @@ below. New issues take the next free id.
 
 ## Next up
 
-(none)
+- [ ] [0008 - Let a project decide which OCI runner to use](0008-configurable-oci-runner.md)
 
 ## In progress
 
@@ -15,9 +15,11 @@ below. New issues take the next free id.
 
 ## Backlog
 
-(none)
+- [ ] [0009 - Mount or copy inputs into the container store](0009-mount-inputs-into-container-store.md)
+- [ ] [0012 - Schedule the build graph](0012-build-graph-scheduling.md)
 
 ## Done
+
 - [x] [0001 - Build hello world](0001-build-hello-world.md)
 - [x] [0002 - Nix build](0002-nix-build.md)
 - [x] [0003 - Hash the recipe entirely](0003-hash-recipe-entirely.md)

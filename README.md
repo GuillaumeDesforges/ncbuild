@@ -24,9 +24,7 @@ Then run in the same folder:
 ncbuild build
 ```
 
-## TODO
+## Roadmap
 
-High
-
-- [ ] mount or copy inputs to container `/ncbuild/store/`
-- [ ] schedule build graph
+Upcoming work is planned on the kanban board, one issue file per
+change: see [`docs/kanban/0000-index.md`](docs/kanban/0000-index.md).
