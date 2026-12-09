@@ -17,14 +17,16 @@ Write a recipe in `ncbuild.json`.
 
 - `name`: name of the recipe
 - `build_docker_image`: the Docker image to build the output within
-- `inputs`: paths of files or directories the build reads (bind-mounted read-only at their own path)
+- `inputs`: absolute host paths of files or directories the build reads (bind-mounted read-only at the same path inside the container)
 - `executable`: name or path to the executable to run the build
 - `args`: arguments to pass to the executable
 - `runner`: the OCI runner to build with (see below); optional
 
-The build writes its output to the path in the `$out` environment
-variable, and ncbuild copies it to a content-addressed store path
-(`/tmp/ncbuild/$hash-$name`), printing that path on success.
+The build writes its output to the directory given by the `$out`
+environment variable. `$out` is already the final store path
+(`/tmp/ncbuild/$hash-$name`, a hash of the recipe fields — not of the
+input or output contents); ncbuild copies the directory out of the
+container to that same path and prints it on success.
 
 Then run in the same folder:
 
@@ -52,8 +54,9 @@ to pick a different OCI daemon:
 
 The runner does not change what the build produces: it is excluded from
 the recipe hash, so the same recipe builds the same output path on any
-machine. ncbuild validates the socket before pulling anything, so a
-stopped runner fails fast with a hint.
+machine. ncbuild checks a configured socket exists before building, so
+a missing runner fails fast with a hint, and probes the daemon before
+the first image pull.
 
 ## Roadmap
 
