@@ -18,7 +18,7 @@ Write a recipe in `ncbuild.json`.
 
 - `name`: name of the recipe
 - `build_docker_image`: the Docker image to build the output within
-- `inputs`: host paths of files or directories the build reads; relative paths resolve against the recipe file's directory (the project root) and must not escape it via `..` (each input is bind-mounted read-only under `/ncbuild/store/` inside the container, see below)
+- `inputs`: host paths of files or directories the build reads; relative paths resolve against the recipe file's directory (the project root) and must not escape it via `..` (each input is bind-mounted read-only under `/ncbuild/store/` inside the container, see below). Containment is lexical: a symlink inside the project pointing outside is followed at mount time, and its target content is not covered by the input hash. `~` is not expanded.
 - `executable`: name or path to the executable to run the build
 - `args`: arguments to pass to the executable
 - `runner`: the OCI runner to build with (see below); optional

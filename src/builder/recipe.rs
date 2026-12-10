@@ -82,7 +82,10 @@ impl Recipe {
     ///
     /// Resolution is lexical, without consulting the filesystem:
     /// like the recipe hash, the result depends only on the recipe
-    /// as written, never on the checkout path.
+    /// as written, never on the checkout path. Containment is
+    /// lexical too: a symlink inside the project that points outside
+    /// is followed at mount time, and its target's content is not
+    /// covered by the input hash.
     pub fn resolve_inputs(&self, project_root: &Path) -> Result<Vec<String>> {
         self.inputs
             .iter()

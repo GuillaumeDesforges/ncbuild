@@ -15,8 +15,12 @@ cd "$SCRIPTPATH/../examples/hello"
 store_dir="$(mktemp -d)"
 trap 'rm -rf "$store_dir"' EXIT
 
+# set -e would exit at the assignment on failure, making the exit code
+# check below dead code; suspend it so the failure path can report.
+set +e
 build_output_path="$(ncbuild build --store "$store_dir")"
 build_exit_code=$?
+set -e
 echo "$build_output_path"
 
 if [ $build_exit_code -ne 0 ]; then
