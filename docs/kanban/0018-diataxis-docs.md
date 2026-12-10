@@ -1,6 +1,6 @@
 # 0018 - Diataxis documentation structure
 
-Status: In progress
+Status: Done
 
 ## Problem
 
@@ -37,17 +37,94 @@ lost, and each fact is stated in exactly one place.
   kanban is project management, not documentation; leave it as is).
 - Mine the current README and the kanban Result sections for
   content; distribute it by quadrant per the Diataxis principles.
-- Cross-link between quadrants where a reader would jump (tutorial ->
+- Cross-link between quadrants where a reader would jump (tutorial -> 
   how-to/reference; reference -> explanation for rationale).
 - Verify every factual claim against the code (the adversarial
   review must reproduce the behaviors, not just read the prose).
 
 ## Acceptance
 
-- [ ] docs/ has the four Diataxis quadrants with content covering
+- [x] docs/ has the four Diataxis quadrants with content covering
       everything the README documents today
-- [ ] README is a short landing page with a working quick start and
+- [x] README is a short landing page with a working quick start and
       links into docs/
-- [ ] Every documented statement matches the actual behavior of the
+- [x] Every documented statement matches the actual behavior of the
       code (verified by an adversarial review)
-- [ ] No user-facing fact is documented twice in conflicting terms
+- [x] No user-facing fact is documented twice in conflicting terms
+
+## Result
+
+Docs-only change; no code touched. `docs/` now has the four Diataxis
+quadrants (21 pages), `docs/kanban/` untouched:
+
+- `docs/tutorial/index.md` — one narrative lesson, start to finish:
+  build `examples/hello`, read the output, meet the cache, then a
+  scratch project with an input, an input change moving the store
+  path, and a two-recipe `greet`/`shout` graph. The tutorial shows the
+  real deterministic store directory name of the hello example
+  (`0681f9af...-hello`) as a reproducibility check.
+- `docs/how-to/` — one page per goal, steps only: declare-inputs,
+  depend-on-another-recipe, write-a-multi-recipe-project,
+  change-the-store-location, build-on-another-daemon (runner names,
+  colima profiles, sockets, tcp + the SSH tunnel),
+  force-a-rebuild, inspect-a-failed-build, plus an index.
+- `docs/reference/` — cli, recipe-format (field by field, types,
+  defaults, validation), container-layout, hashing (the three hash
+  layers, exclusions, pinning, the NAR symlink rule), store
+  (precedence, emptiness semantics, writability probe), runners
+  (every form, validation errors, fail-fast probing, the tcp
+  plaintext warning), environment-variables, errors (exit codes, the
+  two error output shapes, fail-fast order, propagation, container
+  name collisions), plus an index.
+- `docs/explanation/` — content-addressed-store (the Nix lineage, why
+  inputs are hashed not outputs), fixed-container-layout (why
+  `/ncbuild/store/<name>` instead of host paths), hash-exclusions
+  (runner and store root, and how the view is guarded),
+  graph-scheduling (plan-before-connect, toposort, the semaphore),
+  caching (skip tradeoffs, the known partial-output caveat),
+  failure-handling (propagation, lifecycle, deterministic names),
+  plus an index.
+
+README is a landing page: one-paragraph pitch, a quick start
+(`nix-build`, PATH, `examples/hello`), the four quadrant links, and
+the kanban pointer. It no longer states any fact that has a home in
+docs/ — it links.
+
+Decisions:
+
+- One fact, one home: reference pages own the facts; how-to pages
+  give steps and link for rules; explanation pages own rationale and
+  link to reference for mechanics. Where a how-to needs a fact
+  (e.g. the tcp plaintext warning), the how-to links to the
+  reference section instead of restating it.
+- Quadrant index pages (`docs/<quadrant>/index.md`) are the landing
+  points; the tutorial is itself the tutorial quadrant's single page.
+- Verified claims that turned out wrong during the walk and were
+  fixed before committing: the failure error output has no
+  `Error:`/`Caused by` scaffolding for graph failures (the scheduler
+  flattens chains to one line: `recipe boom failed: container exited
+  with status 7`), while early-phase failures keep the multi-cause
+  chain; and a failed build prints nothing at all to stdout.
+- `XDG_RUNTIME_DIR` was added to the environment-variables page (it
+  locates the podman socket) — the issue list omitted it.
+
+Verification, all against the live Docker daemon with the
+release binary (`nix-shell -p rustc cargo --run "cargo build
+--release"`; `nix-build` also verified):
+
+- Tutorial walked end to end as written: fresh-store hello build,
+  output content, cache-hit skip, the scratch project, the input
+  change moving the path (old output kept), the greet/shout graph
+  (`GOOD EVENING`), and the transitive path move on a dependency
+  input change. The README quick start run verbatim with
+  `result/bin` on PATH.
+- How-to spot checks: absolute input + `--debug` mount line, the
+  same-name input collision error, the escaping-input error,
+  `NCBUILD_STORE`, force-rebuild by deleting the path,
+  `--keep-containers` (kept container, then removed by the next
+  build of the same recipe), unknown JSON fields ignored, and
+  `RUST_LOG` honored.
+- `cargo test`: 114 passed. `tests/build_hello.sh` and
+  `tests/build_graph.sh`: both passed.
+- Link check across README.md and all 21 docs pages: 0 broken
+  relative links; the three anchored links match their headings.
