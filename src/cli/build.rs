@@ -1,6 +1,7 @@
 use anyhow::{anyhow, Context, Result};
 use bollard::{Docker, API_DEFAULT_VERSION};
 use log::info;
+use std::path::Path;
 use std::process::exit;
 
 use crate::builder::builder::Builder;
@@ -29,6 +30,7 @@ fn build_cwd_inner(keep_containers: bool, store: Option<&str>) -> Result<()> {
     // unwritable store root does not discard the build's work.
     std::fs::create_dir_all(store.store_path())
         .with_context(|| format!("failed to create the store root {}", store.store_path()))?;
+    check_writable(store.store_path())?;
 
     let (docker, endpoint) = connect(&recipe)?;
 
@@ -50,6 +52,24 @@ fn build_cwd_inner(keep_containers: bool, store: Option<&str>) -> Result<()> {
     let output_path = runtime.block_on(builder.build(&recipe))?;
 
     println!("{}", output_path);
+    Ok(())
+}
+
+/// Fail fast unless the build can actually write to the store root.
+///
+/// `create_dir_all` succeeds on an existing unwritable directory (e.g.
+/// mode 555), which would otherwise surface as a permission error only
+/// after the whole build ran. Creating and removing a scratch entry
+/// probes the real failure mode.
+fn check_writable(store_root: &str) -> Result<()> {
+    let probe = Path::new(store_root).join(".ncbuild-write-probe");
+    std::fs::File::create(&probe)
+        .with_context(|| format!("store root {store_root} is not writable"))?;
+    if let Err(err) = std::fs::remove_file(&probe) {
+        // Unlikely (we just created it), but leaving the probe behind
+        // would be surprising: report it rather than swallow it.
+        return Err(anyhow!("failed to remove {:?}: {}", probe, err));
+    }
     Ok(())
 }
 
@@ -131,5 +151,36 @@ mod tests {
     fn connect_fails_on_unknown_runner() {
         let err = connect(&recipe_with_runner(Some("nerdctl"))).expect_err("unknown runner");
         assert!(err.to_string().contains("unknown runner"));
+    }
+
+    fn temp_store_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("ncbuild-store-test-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("failed to create test dir");
+        dir
+    }
+
+    #[test]
+    fn check_writable_accepts_a_writable_root() {
+        let dir = temp_store_dir("writable");
+        check_writable(dir.to_str().unwrap()).expect("writable root passes");
+        // The probe must not leave anything behind.
+        assert!(!dir.join(".ncbuild-write-probe").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn check_writable_rejects_an_existing_read_only_root() {
+        // create_dir_all succeeds on mode 555 directories, so this is
+        // the failure mode the probe exists to catch.
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_store_dir("read-only");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let err = check_writable(dir.to_str().unwrap()).expect_err("root is read-only");
+        assert!(err.to_string().contains("not writable"));
+        // Restore write permission so the cleanup below can remove the dir.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

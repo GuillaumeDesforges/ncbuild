@@ -71,5 +71,7 @@ relative `XDG_CACHE_HOME` is ignored (the XDG spec requires an absolute
 value), while a relative `--store`/`NCBUILD_STORE` path is accepted
 as-is; `NCBUILD_STORE` is decoded only when the flag loses, so a
 non-UTF-8 value cannot poison a valid `--store`; and the store root is
-created (and so checked writable) before any image is pulled. The
-integration test builds into a `mktemp -d` store to stay hermetic.
+created and probed for writability (a scratch entry is created and
+removed) before any image is pulled — `create_dir_all` alone accepts
+an existing mode-555 root. The integration test builds into a
+`mktemp -d` store (cleaned up on exit) to stay hermetic.

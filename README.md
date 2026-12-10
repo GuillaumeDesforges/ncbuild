@@ -57,7 +57,8 @@ The default lives in the user's cache directory, so outputs survive a
 reboot. The store root does not change what a build produces: it is
 not part of the recipe hash, so the same recipe builds the same
 `$hash-$name` path under whichever root is configured. ncbuild checks
-the store root is writable before pulling anything.
+the store root is writable — by creating and removing a scratch entry
+in it — before pulling anything.
 
 ## Runners
 
