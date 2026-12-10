@@ -58,17 +58,25 @@ into the store-path hash. The build flow is otherwise unchanged.
 
 Decisions on the open questions:
 
-- **Input hashing scheme** (`input_hash::hash`, doc comment pins it):
-  one SHA-256 over the inputs in recipe order. A file contributes a
-  `file` literal, its byte length as 64-bit little-endian, then its
-  bytes; a directory contributes a `dir` literal then each entry
-  sorted by name, each entry followed by its recursively hashed
-  content. Content-only: mtimes, permissions and ownership are
-  ignored, so identical contents hash identically on any machine
-  (unit-tested). Symlinks are followed (a link hashes as its target);
-  sockets, fifos and devices fail loudly. Input paths are not in the
-  digest — they are already covered by the recipe hash, which
-  includes the `inputs` list.
+- **Input hashing scheme** (`input_hash::hash`, doc comment pins it,
+  golden test `encoding_is_pinned` fixes the format): one SHA-256
+  over the 32-byte path digest of each input, in recipe order. A
+  file's digest is a `file` literal, its byte length as 64-bit
+  little-endian, then exactly that many bytes — a file that changes
+  size while being hashed is an error. A directory's digest is a
+  `dir` literal then each entry sorted by name, each entry followed
+  by the entry's 32-byte digest: the fixed child length makes the
+  encoding unambiguous (a first review found that an unframed
+  directory encoding let a parent's entries be re-read as a nested
+  directory's, hashing different trees identically; the regression
+  test `directory_entries_cannot_be_reattached_to_a_parent` fails
+  against that old encoding). Content-only: mtimes, permissions and
+  ownership are ignored, so identical contents hash identically on
+  any machine (unit-tested). Symlinks hash as their target path,
+  Nix-NAR-style — the pointed-to content is not read, which also
+  makes cycles harmless; sockets, fifos and devices fail loudly.
+  Input paths are not in the digest — they are already covered by
+  the recipe hash, which includes the `inputs` list.
 - **Where the fold happens**: `Recipe::hash()` is untouched — the
   pinned hash test (`hash_is_stable`) still passes bit for bit, and
   the `RecipeHashView` mechanism is unchanged. Input-content hashing
@@ -93,13 +101,17 @@ Decisions on the open questions:
   the board for now.
 - **Same store path on rebuild: overwrite, wholesale.** The same path
   now implies the same recipe and input contents, so a rebuild
-  removes any existing output directory before extracting, and the
-  path always holds exactly the latest build's output (no stale-file
-  merging, unit- and e2e-verified). A genuine SHA-256 collision
-  between distinct builds is cryptographically negligible and not
-  handled. Skipping existing paths is deliberately left to issue
-  0012's cache.
+  removes whatever occupies the path before extracting — an existing
+  output directory, or a stray regular file that would otherwise
+  make the extraction fail confusingly — and the path always holds
+  exactly the latest build's output. `tests/build_hello.sh` enforces
+  this: it rebuilds the same recipe with a stale file planted in the
+  store path and checks the file is gone and the output content
+  intact. A genuine SHA-256 collision between distinct builds is
+  cryptographically negligible and not handled. Skipping existing
+  paths is deliberately left to issue 0012's cache.
 
 `runner` remains excluded from both digests (unit test
 `runner_does_not_change_build_hash`). README's store-path paragraph
-now describes the content-addressed hash and the overwrite behavior.
+now describes the content-addressed hash, the symlink rule and the
+overwrite behavior.

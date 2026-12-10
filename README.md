@@ -29,7 +29,10 @@ contents of every input (files and directories are hashed
 recursively, ignoring modification times and permissions), so the
 same recipe built from the same input contents always lands on the
 same store path on any machine, and editing an input without touching
-the recipe produces a new path. ncbuild copies the directory out of
+the recipe produces a new path. Symlinks inside inputs are hashed as
+their target path, like Nix's NAR format — not as the content they
+point to, so data read through a symlink should be a direct input.
+ncbuild copies the directory out of
 the container to that same path and prints it on success. Rebuilding
 a recipe whose store path already exists overwrites it, so the path
 always holds the latest build's output.

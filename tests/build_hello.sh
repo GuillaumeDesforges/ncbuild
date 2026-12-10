@@ -34,4 +34,24 @@ if [ ! "$(cat "$filepath")" == "$expected" ]; then
   exit 1
 fi
 
+# Rebuild the same recipe and inputs: the store path must be the same,
+# and the rebuild must replace the path wholesale, so a stale file
+# planted after the first build does not survive it.
+stale_file="$build_output_path/stale-from-previous-build.txt"
+touch "$stale_file"
+rebuild_output_path="$(ncbuild build)"
+if [ "$rebuild_output_path" != "$build_output_path" ]; then
+  echo "Failed: rebuild produced $rebuild_output_path, expected $build_output_path"
+  exit 1
+fi
+if [ -f "$stale_file" ]; then
+  echo "Failed: $stale_file survived the rebuild"
+  exit 1
+fi
+if [ ! "$(cat "$filepath")" == "$expected" ]; then
+  echo "Content of $filepath does not match expected '$expected' after rebuild"
+  echo "Found: $(cat "$filepath")"
+  exit 1
+fi
+
 echo "Test passed"

@@ -180,9 +180,14 @@ impl Builder {
         // The same store path now implies the same recipe and input
         // contents, so a rebuild overwrites it: remove whatever a
         // previous build left there so no stale file survives in the
-        // path.
+        // path. The output is always a directory, but a stray file at
+        // the same path would make the extraction fail confusingly,
+        // so remove it too.
         if output_path.is_dir() {
             std::fs::remove_dir_all(output_path)
+                .with_context(|| format!("failed to remove the previous output {:?}", output_path))?;
+        } else if output_path.exists() {
+            std::fs::remove_file(output_path)
                 .with_context(|| format!("failed to remove the previous output {:?}", output_path))?;
         }
         extract_tar_to(&tar_bytes, output_path)
