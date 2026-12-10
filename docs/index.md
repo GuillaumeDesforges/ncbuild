@@ -26,4 +26,4 @@ need:
 - [Explanation](explanation/index.md) — the why behind the design.
 
 Upcoming work is planned on the [kanban
-board](kanban/0000-index.md).
+board](kanban/index.md).

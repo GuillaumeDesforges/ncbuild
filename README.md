@@ -48,4 +48,4 @@ need:
 ## Roadmap
 
 Upcoming work is planned on the kanban board, one issue file per
-change: see [`docs/kanban/0000-index.md`](docs/kanban/0000-index.md).
+change: see [`docs/kanban/index.md`](docs/kanban/index.md).

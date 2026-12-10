@@ -39,7 +39,7 @@ nav:
       - Graph scheduling: explanation/graph-scheduling.md
       - Hash exclusions: explanation/hash-exclusions.md
   - Kanban:
-      - The kanban board: kanban/0000-index.md
+      - The kanban board: kanban/index.md
       - "0001 - Build hello world": kanban/0001-build-hello-world.md
       - "0002 - Nix build": kanban/0002-nix-build.md
       - "0003 - Hash recipe entirely": kanban/0003-hash-recipe-entirely.md
