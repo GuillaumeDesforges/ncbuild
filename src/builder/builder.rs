@@ -24,8 +24,10 @@ pub struct Builder {
 
 impl Builder {
     pub async fn build(&self, recipe: &Recipe) -> Result<String> {
-        let recipe_hash = recipe.hash();
-        let output_path = self.store.output_path(recipe);
+        // Hash the inputs before building: the store path is
+        // content-addressed, so it must be known before the build runs.
+        let build_hash = Store::build_hash(recipe)?;
+        let output_path = self.store.output_path(&build_hash, &recipe.name);
         let output_path_str = output_path
             .to_str()
             .ok_or_else(|| anyhow!("output path is not valid UTF-8: {:?}", output_path))?;
@@ -63,7 +65,7 @@ impl Builder {
             }
         }
 
-        let container_name = format!("ncbuild-{}", recipe_hash);
+        let container_name = format!("ncbuild-{}", build_hash);
         let created = self
             .docker
             .create_container(
@@ -166,6 +168,20 @@ impl Builder {
 
         std::fs::create_dir_all(self.store.store_path())
             .with_context(|| format!("failed to create {}", self.store.store_path()))?;
+
+        // The same store path now implies the same recipe and input
+        // contents, so a rebuild overwrites it: remove whatever a
+        // previous build left there so no stale file survives in the
+        // path. The output is always a directory, but a stray file at
+        // the same path would make the extraction fail confusingly,
+        // so remove it too.
+        if output_path.is_dir() {
+            std::fs::remove_dir_all(output_path)
+                .with_context(|| format!("failed to remove the previous output {:?}", output_path))?;
+        } else if output_path.exists() {
+            std::fs::remove_file(output_path)
+                .with_context(|| format!("failed to remove the previous output {:?}", output_path))?;
+        }
         extract_tar_to(&tar_bytes, output_path)
     }
 
