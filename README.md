@@ -10,7 +10,7 @@ Write a recipe in `ncbuild.json`.
 {
   "name": "hello",
   "build_docker_image": "bitnami/minideb",
-  "inputs": ["/home/me/greeting.txt"],
+  "inputs": ["input/greeting.txt"],
   "executable": "/bin/sh",
   "args": ["-c", "mkdir -p $out && cp /ncbuild/store/greeting.txt $out/hello.txt"]
 }
@@ -18,7 +18,7 @@ Write a recipe in `ncbuild.json`.
 
 - `name`: name of the recipe
 - `build_docker_image`: the Docker image to build the output within
-- `inputs`: absolute host paths of files or directories the build reads (bind-mounted read-only under `/ncbuild/store/` inside the container, see below)
+- `inputs`: host paths of files or directories the build reads; relative paths resolve against the recipe file's directory (the project root) and must not escape it via `..` (each input is bind-mounted read-only under `/ncbuild/store/` inside the container, see below)
 - `executable`: name or path to the executable to run the build
 - `args`: arguments to pass to the executable
 - `runner`: the OCI runner to build with (see below); optional
@@ -28,7 +28,12 @@ is given by the `$out` environment variable and each input is
 bind-mounted read-only at `/ncbuild/store/<name>`, where `<name>` is
 the input's own file or directory name — `/home/me/data/frames`
 appears at `/ncbuild/store/frames`. Recipes therefore do not depend on
-the host directory layout. `$out` is already the final store path
+the host directory layout. Relative inputs resolve against the recipe
+file's directory: `input/greeting.txt` in a project checked out at
+`/home/me/app` reads `/home/me/app/input/greeting.txt`. The recipe
+hash covers relative inputs as written, so the same recipe builds the
+same store path wherever the project is checked out; the input hash
+covers the resolved contents. `$out` is already the final store path
 (`<store root>/$hash-$name`): `$hash` covers the recipe fields and the
 contents of every input (files and directories are hashed
 recursively, ignoring modification times and permissions), so the

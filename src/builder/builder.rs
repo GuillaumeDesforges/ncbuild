@@ -23,10 +23,17 @@ pub struct Builder {
 }
 
 impl Builder {
-    pub async fn build(&self, recipe: &Recipe) -> Result<String> {
+    /// Build `recipe`, resolving its relative inputs against
+    /// `project_root`: the recipe file's directory.
+    pub async fn build(&self, recipe: &Recipe, project_root: &Path) -> Result<String> {
+        // Resolve the inputs before anything else: relative inputs
+        // must become absolute host paths before they are hashed and
+        // mounted, and an input escaping the project root fails fast,
+        // before the image pull.
+        let inputs = recipe.resolve_inputs(project_root)?;
         // Hash the inputs before building: the store path is
         // content-addressed, so it must be known before the build runs.
-        let build_hash = Store::build_hash(recipe)?;
+        let build_hash = Store::build_hash(recipe, &inputs)?;
         let output_path = self.store.output_path(&build_hash, &recipe.name);
         let output_path_str = output_path
             .to_str()
@@ -40,7 +47,7 @@ impl Builder {
 
         // Prepare the mounts before anything expensive: invalid or
         // colliding inputs fail fast, before the image pull.
-        let mounts = input_mounts(recipe)?;
+        let mounts = input_mounts(&inputs)?;
 
         if self.docker.inspect_image(&recipe.build_docker_image).await.is_ok() {
             debug!("Image {} already present locally", recipe.build_docker_image);
@@ -230,9 +237,9 @@ fn input_mount_target(input: &str) -> Result<String> {
 /// Bind-mount each input, read-only, under the container store.
 /// Inputs listed twice are mounted once; two different inputs with
 /// the same name are rejected, as they would collide on one target.
-fn input_mounts(recipe: &Recipe) -> Result<Vec<Mount>> {
-    let mut mounts: Vec<Mount> = Vec::with_capacity(recipe.inputs.len());
-    for input in &recipe.inputs {
+fn input_mounts(inputs: &[String]) -> Result<Vec<Mount>> {
+    let mut mounts: Vec<Mount> = Vec::with_capacity(inputs.len());
+    for input in inputs {
         if mounts
             .iter()
             .any(|mount| mount.source.as_deref() == Some(input.as_str()))
@@ -292,15 +299,8 @@ fn extract_tar_to(tar_bytes: &[u8], dest: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
-    fn recipe_with_inputs(inputs: &[&str]) -> Recipe {
-        Recipe {
-            name: "test".to_string(),
-            build_docker_image: "alpine".to_string(),
-            inputs: inputs.iter().map(|s| s.to_string()).collect(),
-            executable: "/bin/sh".to_string(),
-            args: Vec::new(),
-            runner: None,
-        }
+    fn inputs(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| value.to_string()).collect()
     }
 
     #[test]
@@ -336,7 +336,7 @@ mod tests {
 
     #[test]
     fn input_mounts_bind_read_only_under_the_container_store() {
-        let mounts = input_mounts(&recipe_with_inputs(&["/home/me/data/frames", "/tmp/a.txt"]))
+        let mounts = input_mounts(&inputs(&["/home/me/data/frames", "/tmp/a.txt"]))
             .expect("distinct inputs mount");
         assert_eq!(mounts.len(), 2);
         assert_eq!(mounts[0].target.as_deref(), Some("/ncbuild/store/frames"));
@@ -349,13 +349,13 @@ mod tests {
 
     #[test]
     fn recipe_without_inputs_has_no_mounts() {
-        let mounts = input_mounts(&recipe_with_inputs(&[])).expect("no inputs to collide");
+        let mounts = input_mounts(&inputs(&[])).expect("no inputs to collide");
         assert!(mounts.is_empty());
     }
 
     #[test]
     fn same_named_inputs_are_rejected() {
-        let err = input_mounts(&recipe_with_inputs(&["/a/src", "/b/src"]))
+        let err = input_mounts(&inputs(&["/a/src", "/b/src"]))
             .expect_err("same-named inputs collide");
         assert!(err.to_string().contains("/ncbuild/store/src"));
         assert!(err.to_string().contains("/a/src"));
@@ -364,7 +364,7 @@ mod tests {
 
     #[test]
     fn inputs_listed_twice_are_mounted_once() {
-        let mounts = input_mounts(&recipe_with_inputs(&["/a/src", "/a/src", "/b/lib"]))
+        let mounts = input_mounts(&inputs(&["/a/src", "/a/src", "/b/lib"]))
             .expect("exact duplicates are deduped");
         assert_eq!(mounts.len(), 2);
         assert_eq!(mounts[0].source.as_deref(), Some("/a/src"));
