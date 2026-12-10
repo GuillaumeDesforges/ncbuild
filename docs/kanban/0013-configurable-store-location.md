@@ -1,6 +1,6 @@
 # 0013 - Configurable and persistent store location
 
-Status: In progress
+Status: Done
 
 ## Problem
 
@@ -35,6 +35,33 @@ outputs survive reboots by default.
 
 ## Acceptance
 
-- [ ] Store location overridable without code changes
-- [ ] Default location survives a reboot
-- [ ] README documents the store location and its override
+- [x] Store location overridable without code changes
+- [x] Default location survives a reboot
+- [x] README documents the store location and its override
+
+## Result
+
+`Store::resolve` picks the store root with the usual CLI precedence:
+`--store` wins over `NCBUILD_STORE`, which wins over the default. Empty
+values are treated as unset, like the runner env vars. `ncbuild build`
+logs the resolved root.
+
+Decisions on the open questions:
+
+- Precedence: flag over env var, following the clap convention that an
+  explicit command-line value overrides the environment.
+- Default: `$XDG_CACHE_HOME/ncbuild`, falling back to
+  `$HOME/.cache/ncbuild` when `XDG_CACHE_HOME` is unset. Chosen over a
+  per-project store (e.g. `.ncbuild/store/`): a per-project store would
+  re-download images per project and clutter repositories, while the
+  XDG cache is persistent across reboots and shared across projects.
+  With neither override nor `HOME` set, resolution fails with a hint to
+  set `--store` or `NCBUILD_STORE`.
+- Migration: none. Old `/tmp/ncbuild` outputs are simply rebuilt into
+  the new root on demand; the `$hash-$name` suffix is unchanged, so
+  existing content-addressed outputs keep the same name under any root.
+
+The store root stays out of the recipe hash by construction (it is not
+a recipe field, like `runner`), so the same recipe builds the same
+`$hash-$name` path under whichever root is configured. README gained a
+"Store" section documenting the root, its precedence and `--store`.

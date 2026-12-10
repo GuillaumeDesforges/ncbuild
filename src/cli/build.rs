@@ -9,20 +9,22 @@ use crate::builder::runner::{self, Endpoint};
 use crate::builder::store::Store;
 
 const RECIPE_FILENAME: &str = "ncbuild.json";
-const STORE_PATH: &str = "/tmp/ncbuild/";
 
 /// Read/write timeout for runner connections, matching bollard's default.
 const RUNNER_TIMEOUT_SECONDS: u64 = 120;
 
-pub fn build_cwd(keep_containers: bool) {
-    if let Err(err) = build_cwd_inner(keep_containers) {
+pub fn build_cwd(keep_containers: bool, store: Option<&str>) {
+    if let Err(err) = build_cwd_inner(keep_containers, store) {
         eprintln!("{:?}", err);
         exit(1);
     }
 }
 
-fn build_cwd_inner(keep_containers: bool) -> Result<()> {
+fn build_cwd_inner(keep_containers: bool, store: Option<&str>) -> Result<()> {
     let recipe = Recipe::from_file(RECIPE_FILENAME)?;
+
+    let store = Store::resolve(store)?;
+    info!("Store path: {}", store.store_path());
 
     let (docker, endpoint) = connect(&recipe)?;
 
@@ -36,9 +38,7 @@ fn build_cwd_inner(keep_containers: bool) -> Result<()> {
         .with_context(|| format!("failed to reach {endpoint}: is the daemon running?"))?;
 
     let builder = Builder {
-        store: Store {
-            store_path: STORE_PATH.to_string(),
-        },
+        store,
         docker,
         keep_containers,
     };
