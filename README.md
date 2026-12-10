@@ -51,12 +51,19 @@ to pick a different OCI daemon:
 - `colima`: `$HOME/.colima/default/docker.sock` (the `default` profile)
 - `podman`: `$XDG_RUNTIME_DIR/podman/podman.sock`
 - `unix:///path/to/socket`: an explicit socket, path must be absolute
+- `tcp://host:port`: a remote daemon over plain HTTP, port must be
+  explicit (like Docker's `2375` endpoints; no TLS)
+
+`ssh://` is not supported yet: expose the remote daemon over `tcp://`
+instead, e.g. with an SSH tunnel
+(`ssh -L 2375:/var/run/docker.sock user@host`, then
+`"runner": "tcp://127.0.0.1:2375"`).
 
 The runner does not change what the build produces: it is excluded from
 the recipe hash, so the same recipe builds the same output path on any
-machine. ncbuild checks a configured socket exists before building, so
-a missing runner fails fast with a hint, and probes the daemon before
-the first image pull.
+machine. ncbuild validates the runner form before building and probes
+the daemon before the first image pull, so a dead endpoint fails fast
+with a clear error naming it.
 
 ## Roadmap
 

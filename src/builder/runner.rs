@@ -11,6 +11,9 @@ pub enum Endpoint {
     Default,
     /// A local unix socket serving the Docker API.
     UnixSocket(PathBuf),
+    /// A remote daemon serving the Docker API over plain HTTP,
+    /// as `host:port`.
+    Tcp(String),
 }
 
 /// Resolve the `runner` field of a recipe to a daemon endpoint.
@@ -24,6 +27,7 @@ pub enum Endpoint {
 /// - `colima`: `$HOME/.colima/default/docker.sock` (the `default` profile)
 /// - `podman`: `$XDG_RUNTIME_DIR/podman/podman.sock`
 /// - `unix:///path/to/socket`: an explicit socket
+/// - `tcp://host:port`: a remote daemon over plain HTTP
 ///
 /// Configured sockets are validated to exist so that a misconfigured
 /// runner fails before any image is pulled.
@@ -75,9 +79,34 @@ fn resolve_with(
                     ));
                 }
                 (PathBuf::from(path), "the configured daemon", "is the configured daemon running?")
+            } else if let Some(address) = other.strip_prefix("tcp://") {
+                if address.is_empty() {
+                    return Err(anyhow!(
+                        "tcp:// runner host is empty: use tcp://host:port"
+                    ));
+                }
+                let (host, port) = address.rsplit_once(':').ok_or_else(|| {
+                    anyhow!(
+                        "tcp:// runner must include a port, got {}: use tcp://host:2375",
+                        other
+                    )
+                })?;
+                if host.is_empty() {
+                    return Err(anyhow!("tcp:// runner host is empty: use tcp://host:port"));
+                }
+                port.parse::<u16>().map_err(|_| {
+                    anyhow!(
+                        "tcp:// runner port '{port}' is not a port number: use tcp://host:2375"
+                    )
+                })?;
+                return Ok(Endpoint::Tcp(address.to_string()));
+            } else if other.starts_with("ssh://") {
+                return Err(anyhow!(
+                    "ssh:// runners are not supported yet: expose the remote daemon over tcp:// instead, e.g. with an SSH tunnel (ssh -L 2375:/var/run/docker.sock user@host)"
+                ));
             } else {
                 return Err(anyhow!(
-                    "unknown runner {}: expected one of docker, orbstack, colima, podman, or unix:///path/to/socket",
+                    "unknown runner {}: expected one of docker, orbstack, colima, podman, unix:///path/to/socket, or tcp://host:port",
                     other
                 ));
             }
@@ -266,6 +295,68 @@ mod tests {
         .unwrap_err();
         assert!(err.to_string().contains("not found"));
         assert!(err.to_string().contains("running"));
+    }
+
+    #[test]
+    fn tcp_runner_resolves_to_its_address() {
+        assert_eq!(
+            resolve_with(Some("tcp://127.0.0.1:2375"), Some(&home()), None).unwrap(),
+            Endpoint::Tcp("127.0.0.1:2375".to_string())
+        );
+    }
+
+    #[test]
+    fn tcp_runner_accepts_ipv6_host() {
+        assert_eq!(
+            resolve_with(Some("tcp://[::1]:2375"), Some(&home()), None).unwrap(),
+            Endpoint::Tcp("[::1]:2375".to_string())
+        );
+    }
+
+    #[test]
+    fn tcp_runner_without_port_is_rejected() {
+        let err = resolve_with(Some("tcp://build.example.com"), Some(&home()), None).unwrap_err();
+        assert!(err.to_string().contains("must include a port"));
+        assert!(err.to_string().contains("tcp://build.example.com"));
+    }
+
+    #[test]
+    fn empty_tcp_runner_is_rejected() {
+        let err = resolve_with(Some("tcp://"), Some(&home()), None).unwrap_err();
+        assert!(err.to_string().contains("host is empty"));
+    }
+
+    #[test]
+    fn tcp_runner_without_host_is_rejected() {
+        let err = resolve_with(Some("tcp://:2375"), Some(&home()), None).unwrap_err();
+        assert!(err.to_string().contains("host is empty"));
+    }
+
+    #[test]
+    fn tcp_runner_with_invalid_port_is_rejected() {
+        let err = resolve_with(Some("tcp://127.0.0.1:https"), Some(&home()), None).unwrap_err();
+        assert!(err.to_string().contains("not a port number"));
+    }
+
+    #[test]
+    fn tcp_runner_with_port_out_of_range_is_rejected() {
+        let err = resolve_with(Some("tcp://127.0.0.1:99999"), Some(&home()), None).unwrap_err();
+        assert!(err.to_string().contains("not a port number"));
+    }
+
+    #[test]
+    fn ssh_runner_is_not_supported_yet() {
+        let err = resolve_with(Some("ssh://user@build.example.com"), Some(&home()), None).unwrap_err();
+        assert!(err.to_string().contains("not supported yet"));
+        assert!(err.to_string().contains("tcp://"));
+    }
+
+    #[test]
+    fn unknown_scheme_fails_with_known_forms() {
+        let err = resolve_with(Some("http://127.0.0.1:2375"), Some(&home()), None).unwrap_err();
+        assert!(err.to_string().contains("http://127.0.0.1:2375"));
+        assert!(err.to_string().contains("tcp://host:port"));
+        assert!(err.to_string().contains("unix:///path/to/socket"));
     }
 
     #[test]

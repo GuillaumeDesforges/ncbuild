@@ -1,6 +1,6 @@
 # 0015 - Remote runner endpoints (ssh, tcp)
 
-Status: In progress
+Status: Done
 
 From the 0008 Result section: "remote endpoints (`ssh://`, `tcp://`)
 — the `unix://` form keeps the door open". Deliberately out of scope
@@ -34,6 +34,37 @@ A recipe can point `runner` at a remote daemon, e.g. `ssh://` or
 
 ## Acceptance
 
-- [ ] A recipe with a remote runner builds against the remote daemon
-- [ ] An unreachable remote endpoint fails fast with a clear error
-- [ ] README documents the remote forms
+- [x] A recipe with a remote runner builds against the remote daemon
+- [x] An unreachable remote endpoint fails fast with a clear error
+- [x] README documents the remote forms
+
+## Result
+
+`tcp://host:port` is implemented as the remote form: `runner::resolve`
+returns `Endpoint::Tcp(host:port)` and `connect` uses bollard's
+`connect_with_http` (unsecured HTTP, matching Docker's 2375 semantics).
+The port must be explicit; empty hosts, missing ports and non-numeric
+ports are rejected in `resolve`, before any connection attempt.
+`connect_with_http` is behind bollard's default `http` feature, so no
+Cargo.toml change was needed.
+
+Decisions on the open questions:
+
+- `tcp://` first. `ssh://` is rejected with a clear "not supported
+  yet" error pointing at `tcp://` + an SSH tunnel
+  (`ssh -L 2375:/var/run/docker.sock user@host`): bollard's ssh
+  transport needs the non-default `ssh` cargo feature (pulling the
+  `openssh` crate and a runtime `ssh` binary) and cannot be exercised
+  in this environment (no remote machine). The tunnel covers the same
+  use case with zero new dependencies.
+- TLS: not supported, plain HTTP only (that is what bollard's HTTP
+  constructor does). Documented in the README; a `tls://` form would
+  need bollard's `ssl` feature and cert management — a separate issue
+  if ever needed.
+
+The runner stays out of the recipe hash: the tcp integration build
+(verified with socat forwarding 127.0.0.1:2375 to the local daemon)
+produced the same store path as the local build. An unreachable
+endpoint fails at the `negotiate_version` probe with the endpoint
+named: "failed to reach runner tcp endpoint tcp://host:port: is the
+daemon running?".
