@@ -1,0 +1,61 @@
+site_name: ncbuild
+site_description: Declarative, container-based builds with a content-addressed store
+site_url: https://guillaumedesforges.github.io/ncbuild/
+repo_url: https://github.com/GuillaumeDesforges/ncbuild
+docs_dir: docs
+
+theme:
+  name: material
+
+nav:
+  - Home: index.md
+  - Tutorial:
+      - Build your first ncbuild project: tutorial/index.md
+  - How-to guides:
+      - Overview: how-to/index.md
+      - Build on another daemon: how-to/build-on-another-daemon.md
+      - Change the store location: how-to/change-the-store-location.md
+      - Declare inputs: how-to/declare-inputs.md
+      - Make a recipe depend on another: how-to/depend-on-another-recipe.md
+      - Force a rebuild: how-to/force-a-rebuild.md
+      - Inspect a failed build: how-to/inspect-a-failed-build.md
+      - Write a multi-recipe project: how-to/write-a-multi-recipe-project.md
+  - Reference:
+      - Overview: reference/index.md
+      - CLI: reference/cli.md
+      - Container layout: reference/container-layout.md
+      - Environment variables: reference/environment-variables.md
+      - Error behavior: reference/errors.md
+      - Hashing and store paths: reference/hashing.md
+      - Recipe format: reference/recipe-format.md
+      - Runners: reference/runners.md
+      - Store: reference/store.md
+  - Explanation:
+      - Overview: explanation/index.md
+      - Caching: explanation/caching.md
+      - The content-addressed store: explanation/content-addressed-store.md
+      - Failure handling: explanation/failure-handling.md
+      - The fixed container layout: explanation/fixed-container-layout.md
+      - Graph scheduling: explanation/graph-scheduling.md
+      - Hash exclusions: explanation/hash-exclusions.md
+  - Kanban:
+      - The kanban board: kanban/0000-index.md
+      - "0001 - Build hello world": kanban/0001-build-hello-world.md
+      - "0002 - Nix build": kanban/0002-nix-build.md
+      - "0003 - Hash recipe entirely": kanban/0003-hash-recipe-entirely.md
+      - "0004 - Update todos": kanban/0004-update-todos.md
+      - "0005 - Integration test": kanban/0005-integration-test.md
+      - "0006 - Build docker image in recipe": kanban/0006-build-docker-image-in-recipe.md
+      - "0007 - Mount inputs": kanban/0007-mount-inputs.md
+      - "0008 - Configurable OCI runner": kanban/0008-configurable-oci-runner.md
+      - "0009 - Mount inputs into container store": kanban/0009-mount-inputs-into-container-store.md
+      - "0010 - Relative input paths": kanban/0010-relative-input-paths.md
+      - "0011 - Content addressed store hash": kanban/0011-content-addressed-store-hash.md
+      - "0012 - Build graph scheduling": kanban/0012-build-graph-scheduling.md
+      - "0013 - Configurable store location": kanban/0013-configurable-store-location.md
+      - "0014 - Document CLI flags": kanban/0014-document-cli-flags.md
+      - "0015 - Remote runner endpoints": kanban/0015-remote-runner-endpoints.md
+      - "0016 - Colima non default profiles": kanban/0016-colima-non-default-profiles.md
+      - "0017 - Review leftovers": kanban/0017-review-leftovers.md
+      - "0018 - Diataxis documentation structure": kanban/0018-diataxis-docs.md
+      - "0019 - Publish the docs on GitHub Pages": kanban/0019-github-pages.md
