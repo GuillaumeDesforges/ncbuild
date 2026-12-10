@@ -13,6 +13,7 @@ use bollard::Docker;
 use futures_util::StreamExt;
 use log::{debug, info, warn};
 
+use crate::builder::graph::PlannedRecipe;
 use crate::builder::recipe::Recipe;
 use crate::builder::store::Store;
 
@@ -23,11 +24,13 @@ pub struct Builder {
 }
 
 impl Builder {
-    pub async fn build(&self, recipe: &Recipe) -> Result<String> {
-        // Hash the inputs before building: the store path is
-        // content-addressed, so it must be known before the build runs.
-        let build_hash = Store::build_hash(recipe)?;
-        let output_path = self.store.output_path(&build_hash, &recipe.name);
+    /// Build one planned recipe: run its container and copy the
+    /// output to its content-addressed store path. The plan (see
+    /// `graph::plan`) computed the build hash, the output path and
+    /// the dependency outputs before anything expensive runs.
+    pub async fn build(&self, planned: &PlannedRecipe) -> Result<String> {
+        let recipe = &planned.recipe;
+        let output_path = &planned.output_path;
         let output_path_str = output_path
             .to_str()
             .ok_or_else(|| anyhow!("output path is not valid UTF-8: {:?}", output_path))?;
@@ -40,7 +43,7 @@ impl Builder {
 
         // Prepare the mounts before anything expensive: invalid or
         // colliding inputs fail fast, before the image pull.
-        let mounts = input_mounts(recipe)?;
+        let mounts = input_mounts(recipe, &planned.dependencies)?;
 
         if self.docker.inspect_image(&recipe.build_docker_image).await.is_ok() {
             debug!("Image {} already present locally", recipe.build_docker_image);
@@ -65,7 +68,24 @@ impl Builder {
             }
         }
 
-        let container_name = format!("ncbuild-{}", build_hash);
+        let container_name = format!("ncbuild-{}", planned.build_hash);
+        // The container name is deterministic (ncbuild-<build hash>), so
+        // a leftover from a crashed or --keep-containers run of the same
+        // recipe — or a concurrent build of it — would make the create
+        // call fail with a 409. The name is ncbuild's own namespace:
+        // remove any container holding it before creating the new one.
+        // Kept containers stay for inspection until their recipe is
+        // built again.
+        if let Err(err) = self
+            .docker
+            .remove_container(
+                container_name.as_str(),
+                Some(RemoveContainerOptionsBuilder::new().force(true).build()),
+            )
+            .await
+        {
+            debug!("No leftover container {}: {}", container_name, err);
+        }
         let created = self
             .docker
             .create_container(
@@ -88,7 +108,7 @@ impl Builder {
         debug!("Created container {}", created.id);
 
         let result = self
-            .run_container(&container_name, &created.id, &output_path)
+            .run_container(&container_name, &created.id, output_path)
             .await;
 
         if result.is_err() && self.keep_containers {
@@ -230,8 +250,11 @@ fn input_mount_target(input: &str) -> Result<String> {
 /// Bind-mount each input, read-only, under the container store.
 /// Inputs listed twice are mounted once; two different inputs with
 /// the same name are rejected, as they would collide on one target.
-fn input_mounts(recipe: &Recipe) -> Result<Vec<Mount>> {
-    let mut mounts: Vec<Mount> = Vec::with_capacity(recipe.inputs.len());
+/// The output of each dependency mounts like an input, read-only at
+/// `/ncbuild/store/<recipe name>`: consumers reference it by the
+/// dependency's name, without knowing its content-addressed path.
+fn input_mounts(recipe: &Recipe, dependencies: &[(String, PathBuf)]) -> Result<Vec<Mount>> {
+    let mut mounts: Vec<Mount> = Vec::with_capacity(recipe.inputs.len() + dependencies.len());
     for input in &recipe.inputs {
         if mounts
             .iter()
@@ -255,6 +278,29 @@ fn input_mounts(recipe: &Recipe) -> Result<Vec<Mount>> {
         mounts.push(Mount {
             target: Some(target),
             source: Some(input.clone()),
+            typ: Some(MountTypeEnum::BIND),
+            read_only: Some(true),
+            ..Default::default()
+        });
+    }
+    for (name, output_path) in dependencies {
+        let target = format!("{CONTAINER_STORE}/{name}");
+        if let Some(existing) = mounts
+            .iter()
+            .find(|mount| mount.target.as_deref() == Some(target.as_str()))
+        {
+            return Err(anyhow!(
+                "dependency {name} and input {} would both mount at {target}: dependency outputs mount under {CONTAINER_STORE} by recipe name, so same-named inputs must be renamed",
+                existing.source.as_deref().unwrap_or_default()
+            ));
+        }
+        let source = output_path
+            .to_str()
+            .ok_or_else(|| anyhow!("dependency output path is not valid UTF-8: {:?}", output_path))?;
+        debug!("Mounting dependency {} at {}", name, target);
+        mounts.push(Mount {
+            target: Some(target),
+            source: Some(source.to_string()),
             typ: Some(MountTypeEnum::BIND),
             read_only: Some(true),
             ..Default::default()
@@ -300,6 +346,7 @@ mod tests {
             executable: "/bin/sh".to_string(),
             args: Vec::new(),
             runner: None,
+            depends_on: Vec::new(),
         }
     }
 
@@ -336,7 +383,7 @@ mod tests {
 
     #[test]
     fn input_mounts_bind_read_only_under_the_container_store() {
-        let mounts = input_mounts(&recipe_with_inputs(&["/home/me/data/frames", "/tmp/a.txt"]))
+        let mounts = input_mounts(&recipe_with_inputs(&["/home/me/data/frames", "/tmp/a.txt"]), &[])
             .expect("distinct inputs mount");
         assert_eq!(mounts.len(), 2);
         assert_eq!(mounts[0].target.as_deref(), Some("/ncbuild/store/frames"));
@@ -349,13 +396,14 @@ mod tests {
 
     #[test]
     fn recipe_without_inputs_has_no_mounts() {
-        let mounts = input_mounts(&recipe_with_inputs(&[])).expect("no inputs to collide");
+        let mounts =
+            input_mounts(&recipe_with_inputs(&[]), &[]).expect("no inputs to collide");
         assert!(mounts.is_empty());
     }
 
     #[test]
     fn same_named_inputs_are_rejected() {
-        let err = input_mounts(&recipe_with_inputs(&["/a/src", "/b/src"]))
+        let err = input_mounts(&recipe_with_inputs(&["/a/src", "/b/src"]), &[])
             .expect_err("same-named inputs collide");
         assert!(err.to_string().contains("/ncbuild/store/src"));
         assert!(err.to_string().contains("/a/src"));
@@ -364,10 +412,41 @@ mod tests {
 
     #[test]
     fn inputs_listed_twice_are_mounted_once() {
-        let mounts = input_mounts(&recipe_with_inputs(&["/a/src", "/a/src", "/b/lib"]))
-            .expect("exact duplicates are deduped");
+        let mounts =
+            input_mounts(&recipe_with_inputs(&["/a/src", "/a/src", "/b/lib"]), &[])
+                .expect("exact duplicates are deduped");
         assert_eq!(mounts.len(), 2);
         assert_eq!(mounts[0].source.as_deref(), Some("/a/src"));
         assert_eq!(mounts[1].source.as_deref(), Some("/b/lib"));
+    }
+
+    #[test]
+    fn dependency_outputs_mount_by_recipe_name() {
+        // A dependency's output mounts like an input, at its recipe
+        // name, so consumers never need the content-addressed path.
+        let deps = vec![(
+            "hello".to_string(),
+            PathBuf::from("/store/6bd851f3-hello"),
+        )];
+        let mounts = input_mounts(&recipe_with_inputs(&["/tmp/a.txt"]), &deps)
+            .expect("dependencies mount");
+        assert_eq!(mounts.len(), 2);
+        assert_eq!(mounts[1].target.as_deref(), Some("/ncbuild/store/hello"));
+        assert_eq!(
+            mounts[1].source.as_deref(),
+            Some("/store/6bd851f3-hello")
+        );
+        assert_eq!(mounts[1].typ, Some(MountTypeEnum::BIND));
+        assert_eq!(mounts[1].read_only, Some(true));
+    }
+
+    #[test]
+    fn dependency_colliding_with_an_input_is_rejected() {
+        let deps = vec![("src".to_string(), PathBuf::from("/store/hash-src"))];
+        let err = input_mounts(&recipe_with_inputs(&["/a/src"]), &deps)
+            .expect_err("dependency and input collide on one target");
+        assert!(err.to_string().contains("/ncbuild/store/src"));
+        assert!(err.to_string().contains("dependency src"));
+        assert!(err.to_string().contains("/a/src"));
     }
 }

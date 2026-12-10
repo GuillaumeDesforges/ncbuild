@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use crate::builder::input_hash;
 use crate::builder::recipe::Recipe;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Store {
     pub store_path: String,
 }
@@ -36,17 +36,33 @@ impl Store {
 
     /// The content-addressed hash of a build: the recipe hash (see
     /// `Recipe::hash`, which pins the format) folded with the hash of
-    /// the input contents (see `input_hash::hash`). The same recipe
-    /// built from the same input contents always yields the same hash,
-    /// and any input content change yields a different one. The
-    /// runner is excluded, through the recipe hash, so it never
-    /// changes store paths.
-    pub fn build_hash(recipe: &Recipe) -> Result<String> {
+    /// the input contents (see `input_hash::hash`), then with the
+    /// build hash of every dependency, in `depends_on` order. The
+    /// same recipe built from the same input contents always yields
+    /// the same hash, and any input content change yields a different
+    /// one. The runner is excluded, through the recipe hash, so it
+    /// never changes store paths.
+    ///
+    /// A dependency's output is mounted into the build, so what the
+    /// build produces depends on it; folding the dependency's build
+    /// hash covers it transitively — it already covers the
+    /// dependency's recipe and every input content — without reading
+    /// the dependency's output from the store, so the hash stays
+    /// independent of the store root and computable before the
+    /// dependency has been built. Recipes without dependencies pass
+    /// an empty slice and hash exactly as before the build graph.
+    pub fn build_hash_with_dependencies(
+        recipe: &Recipe,
+        dependency_hashes: &[String],
+    ) -> Result<String> {
         let input_hash = input_hash::hash(&recipe.inputs)
             .with_context(|| format!("failed to hash the inputs of recipe {}", recipe.name))?;
         let mut hasher = Sha256::new();
         hasher.update(recipe.hash().as_bytes());
         hasher.update(input_hash.as_bytes());
+        for dependency_hash in dependency_hashes {
+            hasher.update(dependency_hash.as_bytes());
+        }
         Ok(hex::encode(hasher.finalize()))
     }
 
@@ -206,9 +222,10 @@ mod tests {
             executable: "/bin/sh".to_string(),
             args: Vec::new(),
             runner: None,
+            depends_on: Vec::new(),
         };
         let store = resolve(Some("/store"), None, None, None).unwrap();
-        let build_hash = Store::build_hash(&recipe).unwrap();
+        let build_hash = Store::build_hash_with_dependencies(&recipe, &[]).unwrap();
         let output_path = store.output_path(&build_hash, &recipe.name);
         assert_eq!(
             output_path,
@@ -252,6 +269,7 @@ mod tests {
             executable: "/bin/sh".to_string(),
             args: Vec::new(),
             runner: None,
+            depends_on: Vec::new(),
         }
     }
 
@@ -269,12 +287,12 @@ mod tests {
         let store = store_in(&dir);
 
         let first = store.output_path(
-            &Store::build_hash(&recipe_with_input(file.to_str().unwrap())).unwrap(),
+            &Store::build_hash_with_dependencies(&recipe_with_input(file.to_str().unwrap()), &[]).unwrap(),
             "test",
         );
         std::fs::write(&file, b"two").unwrap();
         let second = store.output_path(
-            &Store::build_hash(&recipe_with_input(file.to_str().unwrap())).unwrap(),
+            &Store::build_hash_with_dependencies(&recipe_with_input(file.to_str().unwrap()), &[]).unwrap(),
             "test",
         );
 
@@ -289,11 +307,11 @@ mod tests {
         let store = store_in(&dir);
 
         let first = store.output_path(
-            &Store::build_hash(&recipe_with_input(file.to_str().unwrap())).unwrap(),
+            &Store::build_hash_with_dependencies(&recipe_with_input(file.to_str().unwrap()), &[]).unwrap(),
             "test",
         );
         let second = store.output_path(
-            &Store::build_hash(&recipe_with_input(file.to_str().unwrap())).unwrap(),
+            &Store::build_hash_with_dependencies(&recipe_with_input(file.to_str().unwrap()), &[]).unwrap(),
             "test",
         );
 
@@ -307,15 +325,63 @@ mod tests {
         std::fs::write(&file, b"content").unwrap();
 
         let mut recipe = recipe_with_input(file.to_str().unwrap());
-        let without_runner = Store::build_hash(&recipe).unwrap();
+        let without_runner = Store::build_hash_with_dependencies(&recipe, &[]).unwrap();
         recipe.runner = Some("orbstack".to_string());
-        assert_eq!(Store::build_hash(&recipe).unwrap(), without_runner);
+        assert_eq!(Store::build_hash_with_dependencies(&recipe, &[]).unwrap(), without_runner);
     }
 
     #[test]
     fn missing_input_fails_loudly() {
         let recipe = recipe_with_input("/nonexistent/ncbuild-store-test/input");
-        let err = Store::build_hash(&recipe).unwrap_err();
+        let err = Store::build_hash_with_dependencies(&recipe, &[]).unwrap_err();
         assert!(err.to_string().contains("failed to hash"));
+    }
+
+    #[test]
+    fn dependency_hashes_change_the_build_hash() {
+        // A dependency's output is mounted into the build, so its
+        // identity is folded into the consumer's build hash.
+        let recipe = Recipe {
+            name: "world".to_string(),
+            build_docker_image: "alpine".to_string(),
+            inputs: Vec::new(),
+            executable: "/bin/sh".to_string(),
+            args: Vec::new(),
+            runner: None,
+            depends_on: vec!["hello".to_string()],
+        };
+        let first = Store::build_hash_with_dependencies(
+            &recipe,
+            &["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string()],
+        )
+        .unwrap();
+        let second = Store::build_hash_with_dependencies(
+            &recipe,
+            &["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string()],
+        )
+        .unwrap();
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn no_dependencies_hash_like_build_hash() {
+        // Recipes without dependencies keep their historical build
+        // hash: the graph scheduling must not change their store paths.
+        let recipe = Recipe {
+            name: "hello".to_string(),
+            build_docker_image: "alpine".to_string(),
+            inputs: Vec::new(),
+            executable: "/bin/sh".to_string(),
+            args: Vec::new(),
+            runner: None,
+            depends_on: Vec::new(),
+        };
+        // The golden value is the pre-build-graph build hash: the
+        // recipe hash pinned by Recipe::hash's own test folded with
+        // the hash of no inputs.
+        assert_eq!(
+            Store::build_hash_with_dependencies(&recipe, &[]).unwrap(),
+            "7a159c4a191950697f28a1ee5bffa6f36b20ed0cf339a1dfea6177e48c768dba"
+        );
     }
 }

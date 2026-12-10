@@ -1,0 +1,24 @@
+[
+  {
+    "name": "hello",
+    "build_docker_image": "bitnami/minideb",
+    "runner": "docker",
+    "executable": "/bin/sh",
+    "args": ["-c", "mkdir -p $out && echo 'hello' > $out/hello.txt"]
+  },
+  {
+    "name": "bye",
+    "build_docker_image": "bitnami/minideb",
+    "runner": "docker",
+    "executable": "/bin/sh",
+    "args": ["-c", "mkdir -p $out && echo 'goodbye' > $out/bye.txt"]
+  },
+  {
+    "name": "world",
+    "build_docker_image": "bitnami/minideb",
+    "runner": "docker",
+    "depends_on": ["hello"],
+    "executable": "/bin/sh",
+    "args": ["-c", "mkdir -p $out && echo \"$(cat /ncbuild/store/hello/hello.txt) world\" > $out/world.txt"]
+  }
+]

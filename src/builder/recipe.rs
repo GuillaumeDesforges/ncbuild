@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Recipe {
     /// The name of the recipe
     pub name: String,
@@ -17,6 +17,17 @@ pub struct Recipe {
     /// The arguments to pass to the executable
     #[serde(default)]
     pub args: Vec<String>,
+    /// The names of recipes this recipe builds after. The output of
+    /// each dependency is bind-mounted read-only at
+    /// `/ncbuild/store/<recipe name>` inside the build container, and
+    /// the dependency's build hash is folded into this recipe's build
+    /// hash, so a rebuilt dependency changes this recipe's store path.
+    ///
+    /// Serialized only when non-empty, like `runner`'s exclusion in
+    /// `RecipeHashView`: recipes without dependencies keep their
+    /// historical recipe hash.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<String>,
     /// The OCI runner to run the build with: a well-known runner name
     /// ("docker", "orbstack", "colima", "colima:<profile>", "podman"), an
     /// explicit unix socket ("unix:///path/to/socket") or a remote daemon
@@ -44,14 +55,37 @@ struct RecipeHashView<'a> {
     inputs: &'a [String],
     executable: &'a str,
     args: &'a [String],
+    #[serde(skip_serializing_if = "no_dependencies")]
+    depends_on: &'a [String],
+}
+
+/// Whether a recipe declares no dependencies. The hash view omits the
+/// field then, keeping the recipe hash of dependency-less recipes —
+/// every recipe so far — unchanged by this field.
+fn no_dependencies(depends_on: &&[String]) -> bool {
+    depends_on.is_empty()
+}
+
+/// A project file: either a single recipe (a JSON object, the
+/// historical format) or a list of recipes (a JSON array).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Project {
+    Single(Recipe),
+    Multiple(Vec<Recipe>),
 }
 
 impl Recipe {
-    pub fn from_file(path: &str) -> Result<Recipe> {
+    /// Read the recipes of a project file: one recipe for an object,
+    /// several for an array.
+    pub fn all_from_file(path: &str) -> Result<Vec<Recipe>> {
         let file = File::open(path).with_context(|| format!("failed to open {}", path))?;
-        let recipe =
-            serde_json::from_reader(file).with_context(|| format!("failed to parse {}", path))?;
-        Ok(recipe)
+        let project = serde_json::from_reader(file)
+            .with_context(|| format!("failed to parse {} as a recipe or a list of recipes", path))?;
+        Ok(match project {
+            Project::Single(recipe) => vec![recipe],
+            Project::Multiple(recipes) => recipes,
+        })
     }
 
     pub fn hash(&self) -> String {
@@ -63,6 +97,7 @@ impl Recipe {
             inputs: &self.inputs,
             executable: &self.executable,
             args: &self.args,
+            depends_on: &self.depends_on,
         })
         .expect("recipe serialization cannot fail");
         hex::encode(Sha256::digest(canonical.as_bytes()))
@@ -72,6 +107,7 @@ impl Recipe {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn hello_recipe() -> Recipe {
         Recipe {
@@ -81,13 +117,17 @@ mod tests {
             executable: "/bin/sh".to_string(),
             args: Vec::new(),
             runner: None,
+            depends_on: Vec::new(),
         }
     }
 
     #[test]
     fn hash_is_stable() {
         // Pins the hash format: field order and canonical JSON shape.
-        // If this test breaks, every recipe output path changes.
+        // If this test breaks, every recipe output path changes. The
+        // recipe has no dependencies: an empty `depends_on` is not
+        // serialized, keeping the hash of dependency-less recipes
+        // unchanged by this field.
         assert_eq!(
             hello_recipe().hash(),
             "6bd851f38ec7e8f9a89ebdf60f48145ae3a43d69325be6d1bfd9e0f1b5865294"
@@ -103,6 +143,7 @@ mod tests {
         // deliberately excluded from the hash.
         let mut recipe = hello_recipe();
         recipe.runner = Some("docker".to_string());
+        recipe.depends_on = vec!["dep".to_string()];
         let recipe_keys: Vec<String> = serde_json::to_value(&recipe)
             .unwrap()
             .as_object()
@@ -117,6 +158,7 @@ mod tests {
             inputs: &recipe.inputs,
             executable: &recipe.executable,
             args: &recipe.args,
+            depends_on: &recipe.depends_on,
         })
         .unwrap()
         .as_object()
@@ -159,5 +201,84 @@ mod tests {
         )
         .expect("valid recipe");
         assert_eq!(recipe.runner.as_deref(), Some("colima"));
+    }
+
+    #[test]
+    fn parses_recipe_without_depends_on() {
+        let recipe: Recipe = serde_json::from_str(
+            r#"{"name":"hello","build_docker_image":"alpine","executable":"/bin/sh"}"#,
+        )
+        .expect("valid recipe");
+        assert!(recipe.depends_on.is_empty());
+    }
+
+    #[test]
+    fn parses_recipe_with_depends_on() {
+        let recipe: Recipe = serde_json::from_str(
+            r#"{"name":"world","build_docker_image":"alpine","executable":"/bin/sh","depends_on":["hello"]}"#,
+        )
+        .expect("valid recipe");
+        assert_eq!(recipe.depends_on, vec!["hello".to_string()]);
+    }
+
+    #[test]
+    fn depends_on_changes_the_hash() {
+        // Dependencies are mounted into the build, so they must change
+        // the recipe hash — and with it the store path.
+        let mut recipe = hello_recipe();
+        let without_deps = recipe.hash();
+        recipe.depends_on = vec!["hello".to_string()];
+        assert_ne!(recipe.hash(), without_deps);
+    }
+
+    #[test]
+    fn empty_depends_on_hashes_like_no_depends_on() {
+        let mut recipe = hello_recipe();
+        recipe.depends_on = Vec::new();
+        assert_eq!(recipe.hash(), hello_recipe().hash());
+    }
+
+    /// Create a fresh temp directory for one test.
+    fn temp_dir_for(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ncbuild-recipe-test-{}-{tag}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("failed to create test dir");
+        dir
+    }
+
+    #[test]
+    fn all_from_file_reads_a_single_recipe() {
+        let dir = temp_dir_for("single");
+        let path = dir.join("ncbuild.json");
+        std::fs::write(
+            &path,
+            r#"{"name":"hello","build_docker_image":"alpine","executable":"/bin/sh"}"#,
+        )
+        .unwrap();
+        let recipes = Recipe::all_from_file(path.to_str().unwrap()).unwrap();
+        assert_eq!(recipes.len(), 1);
+        assert_eq!(recipes[0].name, "hello");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn all_from_file_reads_a_list_of_recipes() {
+        let dir = temp_dir_for("list");
+        let path = dir.join("ncbuild.json");
+        std::fs::write(
+            &path,
+            r#"[
+                {"name":"hello","build_docker_image":"alpine","executable":"/bin/sh"},
+                {"name":"world","build_docker_image":"alpine","executable":"/bin/sh","depends_on":["hello"]}
+            ]"#,
+        )
+        .unwrap();
+        let recipes = Recipe::all_from_file(path.to_str().unwrap()).unwrap();
+        assert_eq!(recipes.len(), 2);
+        assert_eq!(recipes[1].depends_on, vec!["hello".to_string()]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

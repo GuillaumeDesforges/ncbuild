@@ -1,11 +1,17 @@
-use anyhow::{anyhow, Context, Result};
-use bollard::{Docker, API_DEFAULT_VERSION};
-use log::info;
+use std::collections::HashMap;
 use std::path::Path;
 use std::process::exit;
+use std::sync::Arc;
+
+use anyhow::{anyhow, Context, Result};
+use bollard::{Docker, API_DEFAULT_VERSION};
+use futures_util::FutureExt;
+use log::info;
+use tokio::sync::Semaphore;
+use tokio::task::{JoinError, JoinHandle};
 
 use crate::builder::builder::Builder;
-use crate::builder::recipe::Recipe;
+use crate::builder::graph::{self, PlannedRecipe};
 use crate::builder::runner::{self, Endpoint};
 use crate::builder::store::Store;
 
@@ -13,6 +19,29 @@ const RECIPE_FILENAME: &str = "ncbuild.json";
 
 /// Read/write timeout for runner connections, matching bollard's default.
 const RUNNER_TIMEOUT_SECONDS: u64 = 120;
+
+/// How many recipes may build at once: the cap on concurrent
+/// containers, so a large project does not overload the daemon.
+const MAX_CONCURRENT_BUILDS: usize = 4;
+
+/// The result of one recipe's build task, shared so every consumer
+/// of a recipe can await the same dependency handle. The error is the
+/// formatted error chain: sharing requires a `Clone` output, and the
+/// chain is all the caller prints. `JoinError` is not `Clone`, so the
+/// join result is mapped to a `String` first.
+type SharedBuild = futures_util::future::Shared<
+    futures_util::future::Map<
+        JoinHandle<Result<(), String>>,
+        fn(Result<Result<(), String>, JoinError>) -> Result<Result<(), String>, String>,
+    >,
+>;
+
+/// The `map` of `SharedBuild`: fold the join error into the shared
+/// result, so a panicked or cancelled build task surfaces as a
+/// cloneable error message.
+fn join_result(result: Result<Result<(), String>, JoinError>) -> Result<Result<(), String>, String> {
+    result.map_err(|err| err.to_string())
+}
 
 pub fn build_cwd(keep_containers: bool, store: Option<&str>) {
     if let Err(err) = build_cwd_inner(keep_containers, store) {
@@ -22,7 +51,7 @@ pub fn build_cwd(keep_containers: bool, store: Option<&str>) {
 }
 
 fn build_cwd_inner(keep_containers: bool, store: Option<&str>) -> Result<()> {
-    let recipe = Recipe::from_file(RECIPE_FILENAME)?;
+    let recipes = graph::load(RECIPE_FILENAME)?;
 
     let store = Store::resolve(store)?;
     info!("Store path: {}", store.store_path());
@@ -32,27 +61,151 @@ fn build_cwd_inner(keep_containers: bool, store: Option<&str>) -> Result<()> {
         .with_context(|| format!("failed to create the store root {}", store.store_path()))?;
     check_writable(store.store_path())?;
 
-    let (docker, endpoint) = connect(&recipe)?;
+    // Plan the whole graph before connecting: hashing the inputs and
+    // rejecting cycles are host-side work, so a broken project fails
+    // before any image is pulled.
+    let planned = graph::plan(&recipes, &store)?;
 
     let runtime = tokio::runtime::Runtime::new()?;
-    // Probe the daemon now rather than at the first pull: a present but
-    // dead socket would otherwise surface as an unrelated image error.
-    // This also downgrades the client API version to what the daemon
-    // supports.
-    let docker = runtime
-        .block_on(docker.negotiate_version())
-        .with_context(|| format!("failed to reach {endpoint}: is the daemon running?"))?;
 
-    let builder = Builder {
-        store,
-        docker,
-        keep_containers,
-    };
+    // One connection per distinct runner: recipes share a daemon when
+    // they share a runner. Each daemon is probed now rather than at
+    // the first pull: a present but dead socket would otherwise
+    // surface as an unrelated image error. This also downgrades the
+    // client API version to what the daemon supports.
+    let mut builders: HashMap<Option<String>, Arc<Builder>> = HashMap::new();
+    for recipe in &recipes {
+        if builders.contains_key(&recipe.runner) {
+            continue;
+        }
+        let (docker, endpoint) = connect(recipe.runner.as_deref())?;
+        let docker = runtime
+            .block_on(docker.negotiate_version())
+            .with_context(|| format!("failed to reach {endpoint}: is the daemon running?"))?;
+        builders.insert(
+            recipe.runner.clone(),
+            Arc::new(Builder {
+                store: store.clone(),
+                docker,
+                keep_containers,
+            }),
+        );
+    }
 
-    let output_path = runtime.block_on(builder.build(&recipe))?;
+    let output_paths = runtime.block_on(build_graph(&planned, &builders))?;
 
-    println!("{}", output_path);
+    for output_path in &output_paths {
+        println!("{}", output_path);
+    }
     Ok(())
+}
+
+/// Build every planned recipe: each task awaits its dependencies'
+/// handles, then takes one permit of the semaphore, so independent
+/// recipes build concurrently — bounded by `MAX_CONCURRENT_BUILDS`
+/// containers — and every consumer starts only after its
+/// dependencies. `planned` is in topological order, so every
+/// dependency's handle exists before its consumers spawn.
+///
+/// An up-to-date recipe (a cache hit) skips its container and only
+/// logs. Returns the output paths in the same topological order; a
+/// failed recipe fails the whole build with its error.
+async fn build_graph(
+    planned: &[PlannedRecipe],
+    builders: &HashMap<Option<String>, Arc<Builder>>,
+) -> Result<Vec<String>> {
+    let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_BUILDS));
+    let position_by_name: HashMap<&str, usize> = planned
+        .iter()
+        .enumerate()
+        .map(|(position, item)| (item.recipe.name.as_str(), position))
+        .collect();
+    let mut handles: Vec<Option<SharedBuild>> = (0..planned.len()).map(|_| None).collect();
+    for (position, item) in planned.iter().enumerate() {
+        let mut dependency_handles = Vec::with_capacity(item.dependencies.len());
+        for (name, _) in &item.dependencies {
+            let dependency = position_by_name[name.as_str()];
+            dependency_handles.push((
+                name.clone(),
+                handles[dependency]
+                    .clone()
+                    .expect("dependencies precede consumers"),
+            ));
+        }
+        let builder = builders
+            .get(&item.recipe.runner)
+            .expect("every runner has a builder")
+            .clone();
+        let semaphore = semaphore.clone();
+        let item = item.clone();
+        handles[position] = Some(
+            tokio::spawn(async move {
+                for (name, handle) in dependency_handles {
+                    match handle.await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(message)) => {
+                            return Err(format!(
+                                "recipe {}: dependency {name} failed: {message}",
+                                item.recipe.name
+                            ));
+                        }
+                        Err(err) => {
+                            return Err(format!(
+                                "recipe {}: dependency {name} task failed: {err}",
+                                item.recipe.name
+                            ));
+                        }
+                    }
+                }
+                if item.up_to_date {
+                    let output_path = item
+                        .output_path
+                        .to_str()
+                        .ok_or_else(|| format!("output path is not valid UTF-8: {:?}", item.output_path))?;
+                    info!(
+                        "Recipe {} is up to date at {}",
+                        item.recipe.name, output_path
+                    );
+                    return Ok(());
+                }
+                let _permit = semaphore
+                    .acquire()
+                    .await
+                    .expect("the build semaphore is never closed");
+                builder
+                    .build(&item)
+                    .await
+                    .map(|_| ())
+                    .map_err(|err| format!("{err:#}"))
+            })
+            // The cast pins the map's type to the `SharedBuild` alias:
+            // a fn item is a distinct type from the fn pointer it
+            // coerces to.
+            .map(join_result as fn(_) -> _)
+            .shared(),
+        );
+    }
+
+    let mut output_paths = Vec::with_capacity(planned.len());
+    for (item, handle) in planned.iter().zip(handles) {
+        match handle
+            .expect("every recipe has a handle")
+            .await
+        {
+            Ok(Ok(())) => {
+                let output_path = item
+                    .output_path
+                    .to_str()
+                    .ok_or_else(|| anyhow!("output path is not valid UTF-8: {:?}", item.output_path))?;
+                output_paths.push(output_path.to_string());
+            }
+            Ok(Err(message)) => return Err(anyhow!("{}", message)),
+            Err(message) => {
+                return Err(anyhow!("recipe {} task failed: {}", item.recipe.name, message));
+            }
+        }
+    }
+    Ok(output_paths)
 }
 
 /// Fail fast unless the build can actually write to the store root.
@@ -73,11 +226,10 @@ fn check_writable(store_root: &str) -> Result<()> {
     Ok(())
 }
 
-/// Connect to the daemon the recipe's runner selects.
-/// Returns the client and a human description of the endpoint for
-/// error reporting.
-fn connect(recipe: &Recipe) -> Result<(Docker, String)> {
-    match runner::resolve(recipe.runner.as_deref())? {
+/// Connect to the daemon a `runner` value selects. Returns the client
+/// and a human description of the endpoint for error reporting.
+fn connect(runner: Option<&str>) -> Result<(Docker, String)> {
+    match runner::resolve(runner)? {
         Endpoint::Default => {
             let description =
                 "the default Docker connection (DOCKER_HOST or the local Docker socket)".to_string();
@@ -92,8 +244,8 @@ fn connect(recipe: &Recipe) -> Result<(Docker, String)> {
                 .to_str()
                 .ok_or_else(|| anyhow!("runner socket path is not valid UTF-8: {:?}", path))?;
             let docker = Docker::connect_with_socket(path, RUNNER_TIMEOUT_SECONDS, API_DEFAULT_VERSION)
-                .with_context(|| format!("failed to set up the runner socket {}", path))?;
-            Ok((docker, format!("runner socket {}", path)))
+                .with_context(|| format!("failed to set up the runner socket {path}"))?;
+            Ok((docker, format!("runner socket {path}")))
         }
         Endpoint::Tcp(address) => {
             // Unsecured HTTP, like the Docker CLI's tcp:// (port 2375)
@@ -115,17 +267,6 @@ mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
 
-    fn recipe_with_runner(runner: Option<&str>) -> Recipe {
-        Recipe {
-            name: "test".to_string(),
-            build_docker_image: "alpine".to_string(),
-            inputs: Vec::new(),
-            executable: "/bin/sh".to_string(),
-            args: Vec::new(),
-            runner: runner.map(str::to_string),
-        }
-    }
-
     #[test]
     fn connect_uses_the_configured_socket() {
         let dir = std::env::temp_dir().join(format!("ncbuild-connect-test-{}", std::process::id()));
@@ -134,11 +275,11 @@ mod tests {
         let socket = dir.join("runner.sock");
         UnixListener::bind(&socket).expect("failed to bind test socket");
 
-        let runner = Some(format!("unix://{}", socket.display()));
+        let runner = format!("unix://{}", socket.display());
         // connect() resolves, validates and builds the Docker client; it
         // does not talk to the daemon, so a bare socket is enough.
         let (docker, description) =
-            connect(&recipe_with_runner(runner.as_deref())).expect("connects to an existing socket");
+            connect(Some(&runner)).expect("connects to an existing socket");
 
         // The client must target the configured socket, not silently fall
         // back to the default connection: Docker's Debug output carries the
@@ -154,14 +295,14 @@ mod tests {
 
     #[test]
     fn connect_fails_on_missing_socket() {
-        let err = connect(&recipe_with_runner(Some("unix:///nonexistent/ncbuild/sock")))
+        let err = connect(Some("unix:///nonexistent/ncbuild/sock"))
             .expect_err("socket does not exist");
         assert!(err.to_string().contains("not found"));
     }
 
     #[test]
     fn connect_fails_on_unknown_runner() {
-        let err = connect(&recipe_with_runner(Some("nerdctl"))).expect_err("unknown runner");
+        let err = connect(Some("nerdctl")).expect_err("unknown runner");
         assert!(err.to_string().contains("unknown runner"));
     }
 
@@ -201,7 +342,7 @@ mod tests {
         // connect() resolves, validates and builds the Docker client; it
         // does not talk to the daemon, so no listener is needed.
         let (docker, description) =
-            connect(&recipe_with_runner(Some("tcp://127.0.0.1:2375"))).expect("sets up the client");
+            connect(Some("tcp://127.0.0.1:2375")).expect("sets up the client");
 
         // The client must target the configured endpoint: Docker's Debug
         // output carries the client address (bollard strips the scheme).
@@ -215,8 +356,7 @@ mod tests {
 
     #[test]
     fn connect_fails_on_ssh_runner_with_hint() {
-        let err = connect(&recipe_with_runner(Some("ssh://user@host")))
-            .expect_err("ssh is not supported yet");
+        let err = connect(Some("ssh://user@host")).expect_err("ssh is not supported yet");
         assert!(err.to_string().contains("not supported yet"));
     }
 }
