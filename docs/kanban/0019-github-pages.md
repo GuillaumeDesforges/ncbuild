@@ -42,9 +42,14 @@ touches the docs.
 
 ## Acceptance
 
-- [x] `mkdocs build --strict` passes locally and in CI
-- [x] The workflow deploys the site on pushes that touch the docs
-- [x] The published site includes the four quadrants and the kanban
+- [x] `mkdocs build --strict` passes locally; CI runs the same
+  command once this branch reaches `main` (not yet run: CI has
+  never executed this workflow)
+- [x] The workflow to deploy on pushes that touch the docs is in
+  place and validated (YAML parses; build steps are exactly what
+  CI will run); the first actual deployment happens when the
+  orchestrator merges to `main` and enables Pages
+- [x] The built site includes the four quadrants and the kanban
 - [x] No broken links in the built site
 
 ## Result
@@ -71,17 +76,27 @@ Published via four pieces:
   deprecation banner about MkDocs 2.0), builds with
   `mkdocs build --strict` so broken links fail CI, then
   `upload-pages-artifact` + `deploy-pages`. Permissions
-  `contents: read`, `pages: write`, `id-token: write`.
-- Link hygiene: a scan of all 119 relative links in `docs/` found
+  `contents: read`, `pages: write`, `id-token: write`. Actions:
+  `checkout@v5`, `configure-pages@v5`, `setup-python@v5`,
+  `upload-pages-artifact@v3`, `deploy-pages@v4`.
+- Link hygiene: a scan of all 118 relative links in `docs/` found
   none pointing outside `docs/` — every relative link is between
   doc pages (anchors included), so no link needed converting to an
   absolute GitHub URL. `site/` (the build output) is gitignored.
 
-Verification: `mkdocs build --strict` (mkdocs 1.6.1, Material
-9.7.6 via nix) passes with zero warnings and exit 0; the built site
-has a working index, every nav entry resolves, and the kanban pages
-are present. `cargo test`: 114 passed, 0 failed.
+Verification: the workflow YAML parses (checked with PyYAML; the
+"Build the site (strict: broken links fail)" step name is quoted —
+a plain scalar with ": " would break the file). `mkdocs build
+--strict` passes with zero warnings and exit 0 on both the pinned
+CI version (mkdocs-material 9.6.14 + mkdocs 1.6.1, exercised in a
+local venv) and the nix version (Material 9.7.6 via
+`python3Packages.mkdocs-material`; identical behavior here, and
+9.7.x only adds a console notice about MkDocs 2.0 — the config uses
+no 9.7-specific features). The built site has a working index,
+every nav entry resolves, and the kanban pages are present.
+`cargo test`: 114 passed, 0 failed.
 
-Left to the orchestrator: push the branch to `main` and enable Pages
-with `build_type=workflow` — the deployment plan above is not part
-of this slice.
+Left to the orchestrator: push the branch to `main`, enable Pages
+with `build_type=workflow`, and watch the first workflow run prove
+the deployment — the deployment plan above is not part of this
+slice, and nothing has been deployed yet.

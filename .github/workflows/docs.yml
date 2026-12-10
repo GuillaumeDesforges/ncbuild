@@ -22,14 +22,14 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/configure-pages@v5
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
       - name: Install mkdocs-material
         run: pip install mkdocs-material==9.6.14
-      - name: Build the site (strict: broken links fail)
+      - name: "Build the site (strict: broken links fail)"
         run: mkdocs build --strict
       - uses: actions/upload-pages-artifact@v3
         with:
