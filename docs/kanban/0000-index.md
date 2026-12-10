@@ -11,7 +11,7 @@ below. New issues take the next free id.
 
 ## In progress
 
-- [ ] [0019 - Publish the docs on GitHub Pages](0019-github-pages.md)
+(none)
 
 ## Backlog
 
@@ -36,6 +36,7 @@ below. New issues take the next free id.
 - [x] [0015 - Remote runner endpoints (ssh, tcp)](0015-remote-runner-endpoints.md)
 - [x] [0016 - Support non-default Colima profiles](0016-colima-non-default-profiles.md)
 - [x] [0018 - Diataxis documentation structure](0018-diataxis-docs.md)
+- [x] [0019 - Publish the docs on GitHub Pages](0019-github-pages.md)
 
 ## Issue template
 
