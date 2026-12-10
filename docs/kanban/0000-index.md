@@ -11,7 +11,7 @@ below. New issues take the next free id.
 
 ## In progress
 
-(none)
+- [ ] [0019 - Publish the docs on GitHub Pages](0019-github-pages.md)
 
 ## Backlog
 
