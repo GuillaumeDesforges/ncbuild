@@ -6,3 +6,6 @@ result
 
 # env file
 .env
+
+# MkDocs
+site/

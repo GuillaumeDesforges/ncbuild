@@ -26,7 +26,10 @@ two-recipe graph — is the
 
 ## Documentation
 
-The documentation follows the
+The documentation is published at
+<https://guillaumedesforges.github.io/ncbuild/>.
+
+It follows the
 [Diataxis](https://diataxis.fr) framework, one quadrant per reader
 need:
 
