@@ -22,6 +22,7 @@ pub enum Endpoint {
 /// - `docker`: the default connection (`DOCKER_HOST` or `/var/run/docker.sock`)
 /// - `orbstack`: `$HOME/.orbstack/run/docker.sock`
 /// - `colima`: `$HOME/.colima/default/docker.sock` (the `default` profile)
+/// - `colima:<profile>`: `$HOME/.colima/<profile>/docker.sock`
 /// - `podman`: `$XDG_RUNTIME_DIR/podman/podman.sock`
 /// - `unix:///path/to/socket`: an explicit socket
 ///
@@ -53,12 +54,6 @@ fn resolve_with(
             "OrbStack",
             "is OrbStack running?",
         ),
-        "colima" => (
-            home.ok_or_else(|| anyhow!("HOME is not set: cannot locate the colima socket"))?
-                .join(".colima/default/docker.sock"),
-            "colima",
-            "is colima running? ncbuild always connects to the 'default' profile",
-        ),
         "podman" => (
             xdg_runtime_dir
                 .ok_or_else(|| anyhow!("XDG_RUNTIME_DIR is not set: cannot locate the podman socket"))?
@@ -67,6 +62,16 @@ fn resolve_with(
             "is podman running?",
         ),
         other => {
+            if let Some(profile) = colima_profile(other)? {
+                let home = home
+                    .ok_or_else(|| anyhow!("HOME is not set: cannot locate the colima socket"))?;
+                let socket = home.join(format!(".colima/{profile}/docker.sock"));
+                let running_hint = format!(
+                    "is colima running? start the '{profile}' profile with: colima start -p {profile}"
+                );
+                validate_socket(&socket, "colima", &running_hint)?;
+                return Ok(Endpoint::UnixSocket(socket));
+            }
             if let Some(path) = other.strip_prefix("unix://") {
                 if !Path::new(path).is_absolute() {
                     return Err(anyhow!(
@@ -77,7 +82,7 @@ fn resolve_with(
                 (PathBuf::from(path), "the configured daemon", "is the configured daemon running?")
             } else {
                 return Err(anyhow!(
-                    "unknown runner {}: expected one of docker, orbstack, colima, podman, or unix:///path/to/socket",
+                    "unknown runner {}: expected one of docker, orbstack, colima, colima:<profile>, podman, or unix:///path/to/socket",
                     other
                 ));
             }
@@ -85,6 +90,28 @@ fn resolve_with(
     };
     validate_socket(&socket, daemon, running_hint)?;
     Ok(Endpoint::UnixSocket(socket))
+}
+
+/// The Colima profile a runner names: plain `colima` selects the `default`
+/// profile, `colima:<profile>` the named one. Returns `None` for runners
+/// that are not Colima.
+///
+/// The profile is interpolated into a socket path, so its name must be
+/// non-empty and free of path separators (including `.` and `..`).
+fn colima_profile(runner: &str) -> Result<Option<&str>> {
+    if runner == "colima" {
+        return Ok(Some("default"));
+    }
+    let Some(profile) = runner.strip_prefix("colima:") else {
+        return Ok(None);
+    };
+    if profile.is_empty() || profile.contains('/') || profile == "." || profile == ".." {
+        return Err(anyhow!(
+            "invalid colima profile {:?}: expected a non-empty profile name without path separators",
+            profile
+        ));
+    }
+    Ok(Some(profile))
 }
 
 /// Fail early and actionably when the socket is missing or not a socket.
@@ -222,9 +249,50 @@ mod tests {
     }
 
     #[test]
+    fn colima_profile_maps_to_its_socket() {
+        let home = temp_dir_for("colima-profile-home");
+        // Simulate $HOME/.colima/work/docker.sock existing.
+        std::fs::create_dir_all(home.join(".colima/work")).unwrap();
+        let socket = UnixListener::bind(home.join(".colima/work/docker.sock")).unwrap();
+        drop(socket);
+        assert_eq!(
+            resolve_with(Some("colima:work"), Some(&home), None).unwrap(),
+            Endpoint::UnixSocket(home.join(".colima/work/docker.sock"))
+        );
+    }
+
+    #[test]
     fn missing_colima_socket_mentions_profile() {
         let err = resolve_with(Some("colima"), Some(&home()), None).unwrap_err();
         assert!(err.to_string().contains("'default' profile"));
+    }
+
+    #[test]
+    fn missing_profile_socket_names_the_profile() {
+        let home = temp_dir_for("colima-profile-missing");
+        let err = resolve_with(Some("colima:work"), Some(&home), None).unwrap_err();
+        assert!(err.to_string().contains(".colima/work/docker.sock"));
+        assert!(err.to_string().contains("'work' profile"));
+        assert!(err.to_string().contains("colima start -p work"));
+    }
+
+    #[test]
+    fn empty_colima_profile_is_rejected() {
+        let err = resolve_with(Some("colima:"), Some(&home()), None).unwrap_err();
+        assert!(err.to_string().contains("invalid colima profile"));
+    }
+
+    #[test]
+    fn colima_profile_with_path_separator_is_rejected() {
+        let err = resolve_with(Some("colima:../evil"), Some(&home()), None).unwrap_err();
+        assert!(err.to_string().contains("invalid colima profile"));
+    }
+
+    #[test]
+    fn dotdot_colima_profile_is_rejected() {
+        // ".." contains no separator but would escape the .colima directory.
+        let err = resolve_with(Some("colima:.."), Some(&home()), None).unwrap_err();
+        assert!(err.to_string().contains("invalid colima profile"));
     }
 
     #[test]

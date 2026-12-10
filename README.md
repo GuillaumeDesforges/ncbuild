@@ -49,13 +49,16 @@ to pick a different OCI daemon:
 - `docker`: the default connection (`DOCKER_HOST` or the local Docker socket)
 - `orbstack`: `$HOME/.orbstack/run/docker.sock`
 - `colima`: `$HOME/.colima/default/docker.sock` (the `default` profile)
+- `colima:<profile>`: `$HOME/.colima/<profile>/docker.sock`, e.g.
+  `"runner": "colima:work"` for a profile started with `colima start -p work`
 - `podman`: `$XDG_RUNTIME_DIR/podman/podman.sock`
 - `unix:///path/to/socket`: an explicit socket, path must be absolute
 
 The runner does not change what the build produces: it is excluded from
 the recipe hash, so the same recipe builds the same output path on any
 machine. ncbuild checks a configured socket exists before building, so
-a missing runner fails fast with a hint, and probes the daemon before
+a missing runner fails fast with a hint (naming the Colima profile and
+the `colima start -p` command to start it), and probes the daemon before
 the first image pull.
 
 ## Roadmap
