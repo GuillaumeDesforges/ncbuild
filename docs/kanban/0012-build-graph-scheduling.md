@@ -1,6 +1,6 @@
 # 0012 - Schedule the build graph
 
-Status: Backlog
+Status: In progress
 
 ## Problem
 

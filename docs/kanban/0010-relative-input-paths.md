@@ -1,6 +1,6 @@
 # 0010 - Relative input paths
 
-Status: Backlog
+Status: In progress
 
 Related: 0009 (mount target), 0011 (inputs must be content-hashable
 wherever they live).
