@@ -95,6 +95,18 @@ fn connect(recipe: &Recipe) -> Result<(Docker, String)> {
                 .with_context(|| format!("failed to set up the runner socket {}", path))?;
             Ok((docker, format!("runner socket {}", path)))
         }
+        Endpoint::Tcp(address) => {
+            // Unsecured HTTP, like the Docker CLI's tcp:// (port 2375)
+            // semantics: bollard's HTTP constructor does not do TLS.
+            info!("Runner tcp endpoint: tcp://{address}");
+            let docker = Docker::connect_with_http(
+                &format!("tcp://{address}"),
+                RUNNER_TIMEOUT_SECONDS,
+                API_DEFAULT_VERSION,
+            )
+            .with_context(|| format!("failed to set up the runner tcp endpoint tcp://{address}"))?;
+            Ok((docker, format!("runner tcp endpoint tcp://{address}")))
+        }
     }
 }
 
@@ -182,5 +194,29 @@ mod tests {
         // Restore write permission so the cleanup below can remove the dir.
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn connect_targets_the_tcp_endpoint() {
+        // connect() resolves, validates and builds the Docker client; it
+        // does not talk to the daemon, so no listener is needed.
+        let (docker, description) =
+            connect(&recipe_with_runner(Some("tcp://127.0.0.1:2375"))).expect("sets up the client");
+
+        // The client must target the configured endpoint: Docker's Debug
+        // output carries the client address (bollard strips the scheme).
+        let debug = format!("{:?}", docker);
+        assert!(
+            debug.contains("127.0.0.1:2375"),
+            "client should target 127.0.0.1:2375, debug output: {debug}"
+        );
+        assert_eq!(description, "runner tcp endpoint tcp://127.0.0.1:2375");
+    }
+
+    #[test]
+    fn connect_fails_on_ssh_runner_with_hint() {
+        let err = connect(&recipe_with_runner(Some("ssh://user@host")))
+            .expect_err("ssh is not supported yet");
+        assert!(err.to_string().contains("not supported yet"));
     }
 }

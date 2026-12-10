@@ -18,9 +18,9 @@ pub struct Recipe {
     #[serde(default)]
     pub args: Vec<String>,
     /// The OCI runner to run the build with: a well-known runner name
-    /// ("docker", "orbstack", "colima", "colima:<profile>", "podman") or
-    /// an explicit unix socket ("unix:///path/to/socket"). None uses
-    /// the default Docker connection.
+    /// ("docker", "orbstack", "colima", "colima:<profile>", "podman"), an
+    /// explicit unix socket ("unix:///path/to/socket") or a remote daemon
+    /// ("tcp://host:port"). None uses the default Docker connection.
     ///
     /// The runner does not change what the build produces, so it does
     /// not take part in the recipe hash.
