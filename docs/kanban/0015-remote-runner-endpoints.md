@@ -43,8 +43,10 @@ A recipe can point `runner` at a remote daemon, e.g. `ssh://` or
 `tcp://host:port` is implemented as the remote form: `runner::resolve`
 returns `Endpoint::Tcp(host:port)` and `connect` uses bollard's
 `connect_with_http` (unsecured HTTP, matching Docker's 2375 semantics).
-The port must be explicit; empty hosts, missing ports and non-numeric
-ports are rejected in `resolve`, before any connection attempt.
+The port must be explicit and non-zero, with no path suffix; hosts
+containing `:` must be IPv6-bracketed (`tcp://[::1]:2375`); empty
+hosts, missing ports and non-numeric ports are rejected in `resolve`,
+before any connection attempt.
 `connect_with_http` is behind bollard's default `http` feature, so no
 Cargo.toml change was needed.
 

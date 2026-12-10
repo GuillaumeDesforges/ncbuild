@@ -94,11 +94,32 @@ fn resolve_with(
                 if host.is_empty() {
                     return Err(anyhow!("tcp:// runner host is empty: use tcp://host:port"));
                 }
-                port.parse::<u16>().map_err(|_| {
+                if port.contains('/') {
+                    return Err(anyhow!(
+                        "tcp:// runner must not include a path, got {}: use tcp://host:port",
+                        other
+                    ));
+                }
+                // A host containing ':' that is not [..]-wrapped would
+                // otherwise be silently split apart: "tcp://fe80::1" would
+                // pass as host "fe80:" port "1".
+                if host.contains(':') && !(host.starts_with('[') && host.ends_with(']')) {
+                    return Err(anyhow!(
+                        "tcp:// runner IPv6 host must be bracketed, got {}: use tcp://[::1]:2375",
+                        other
+                    ));
+                }
+                let port = port.parse::<u16>().map_err(|_| {
                     anyhow!(
                         "tcp:// runner port '{port}' is not a port number: use tcp://host:2375"
                     )
                 })?;
+                if port == 0 {
+                    return Err(anyhow!(
+                        "tcp:// runner port must not be 0, got {}: use tcp://host:2375",
+                        other
+                    ));
+                }
                 return Ok(Endpoint::Tcp(address.to_string()));
             } else if other.starts_with("ssh://") {
                 return Err(anyhow!(
@@ -342,6 +363,31 @@ mod tests {
     fn tcp_runner_with_port_out_of_range_is_rejected() {
         let err = resolve_with(Some("tcp://127.0.0.1:99999"), Some(&home()), None).unwrap_err();
         assert!(err.to_string().contains("not a port number"));
+    }
+
+    #[test]
+    fn tcp_runner_with_unbracketed_ipv6_is_rejected() {
+        // rsplit_once(':') would silently pass "fe80::1" as host "fe80:"
+        // port "1", failing much later at the probe.
+        let err = resolve_with(Some("tcp://fe80::1"), Some(&home()), None).unwrap_err();
+        assert!(err.to_string().contains("bracketed"));
+        assert!(err.to_string().contains("tcp://fe80::1"));
+        let err = resolve_with(Some("tcp://::1:2375"), Some(&home()), None).unwrap_err();
+        assert!(err.to_string().contains("bracketed"));
+    }
+
+    #[test]
+    fn tcp_runner_with_port_zero_is_rejected() {
+        let err = resolve_with(Some("tcp://127.0.0.1:0"), Some(&home()), None).unwrap_err();
+        assert!(err.to_string().contains("must not be 0"));
+    }
+
+    #[test]
+    fn tcp_runner_with_path_is_rejected() {
+        // Would otherwise fail as "port '2375/path' is not a port number".
+        let err = resolve_with(Some("tcp://127.0.0.1:2375/path"), Some(&home()), None).unwrap_err();
+        assert!(err.to_string().contains("must not include a path"));
+        assert!(err.to_string().contains("tcp://127.0.0.1:2375/path"));
     }
 
     #[test]

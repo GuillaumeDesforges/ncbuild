@@ -52,12 +52,18 @@ to pick a different OCI daemon:
 - `podman`: `$XDG_RUNTIME_DIR/podman/podman.sock`
 - `unix:///path/to/socket`: an explicit socket, path must be absolute
 - `tcp://host:port`: a remote daemon over plain HTTP, port must be
-  explicit (like Docker's `2375` endpoints; no TLS)
+  explicit (like Docker's `2375` endpoints; no TLS); IPv6 hosts must
+  be bracketed, e.g. `tcp://[::1]:2375`
 
 `ssh://` is not supported yet: expose the remote daemon over `tcp://`
 instead, e.g. with an SSH tunnel
 (`ssh -L 2375:/var/run/docker.sock user@host`, then
 `"runner": "tcp://127.0.0.1:2375"`).
+
+Warning: a `tcp://` endpoint is unauthenticated plaintext. Anyone who
+can reach it gets root-equivalent access to the daemon, including
+bind-mounts of host paths. Use it only on trusted or loopback
+networks; on untrusted networks, prefer the SSH tunnel above.
 
 The runner does not change what the build produces: it is excluded from
 the recipe hash, so the same recipe builds the same output path on any
