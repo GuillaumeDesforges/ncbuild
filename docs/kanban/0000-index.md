@@ -11,17 +11,12 @@ below. New issues take the next free id.
 
 ## In progress
 
-- [ ] [0009 - Mount or copy inputs into the container store](0009-mount-inputs-into-container-store.md)
-- [ ] [0011 - Content-addressed store paths](0011-content-addressed-store-hash.md)
-- [ ] [0013 - Configurable and persistent store location](0013-configurable-store-location.md)
-- [ ] [0014 - Document the CLI flags in the README](0014-document-cli-flags.md)
-- [ ] [0015 - Remote runner endpoints (ssh, tcp)](0015-remote-runner-endpoints.md)
-- [ ] [0016 - Support non-default Colima profiles](0016-colima-non-default-profiles.md)
+- [ ] [0010 - Relative input paths](0010-relative-input-paths.md)
+- [ ] [0012 - Schedule the build graph](0012-build-graph-scheduling.md)
 
 ## Backlog
 
-- [ ] [0010 - Relative input paths](0010-relative-input-paths.md)
-- [ ] [0012 - Schedule the build graph](0012-build-graph-scheduling.md)
+(none)
 
 ## Done
 
@@ -33,6 +28,12 @@ below. New issues take the next free id.
 - [x] [0006 - Set the build Docker image in the recipe](0006-build-docker-image-in-recipe.md)
 - [x] [0007 - Mount inputs](0007-mount-inputs.md)
 - [x] [0008 - Let a project decide which OCI runner to use](0008-configurable-oci-runner.md)
+- [x] [0009 - Mount or copy inputs into the container store](0009-mount-inputs-into-container-store.md)
+- [x] [0011 - Content-addressed store paths](0011-content-addressed-store-hash.md)
+- [x] [0013 - Configurable and persistent store location](0013-configurable-store-location.md)
+- [x] [0014 - Document the CLI flags in the README](0014-document-cli-flags.md)
+- [x] [0015 - Remote runner endpoints (ssh, tcp)](0015-remote-runner-endpoints.md)
+- [x] [0016 - Support non-default Colima profiles](0016-colima-non-default-profiles.md)
 
 ## Issue template
 
