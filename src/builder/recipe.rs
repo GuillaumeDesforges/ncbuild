@@ -1,7 +1,8 @@
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
+use std::path::{Component, Path};
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Recipe {
@@ -10,6 +11,10 @@ pub struct Recipe {
     /// The Docker image to use to build the output within
     pub build_docker_image: String,
     /// Inputs
+    ///
+    /// Paths are hashed as written: a relative input hashes the same
+    /// wherever the project is checked out, and the resolved contents
+    /// are covered by the input hash (see `resolve_inputs`).
     #[serde(default)]
     pub inputs: Vec<String>,
     /// The executable to run within the Docker container
@@ -67,6 +72,66 @@ impl Recipe {
         .expect("recipe serialization cannot fail");
         hex::encode(Sha256::digest(canonical.as_bytes()))
     }
+
+    /// Resolve the recipe's inputs to absolute host paths, against
+    /// `project_root`: the recipe file's directory. Relative inputs
+    /// become `<project_root>/<input>`; absolute inputs are returned
+    /// unchanged. A relative input that escapes `project_root` via
+    /// `..` — or resolves to the root itself — is an error: a recipe
+    /// must not reach outside the project it builds.
+    ///
+    /// Resolution is lexical, without consulting the filesystem:
+    /// like the recipe hash, the result depends only on the recipe
+    /// as written, never on the checkout path. Containment is
+    /// lexical too: a symlink inside the project that points outside
+    /// is followed at mount time, and its target's content is not
+    /// covered by the input hash.
+    pub fn resolve_inputs(&self, project_root: &Path) -> Result<Vec<String>> {
+        self.inputs
+            .iter()
+            .map(|input| resolve_input(input, project_root))
+            .collect()
+    }
+}
+
+/// Resolve one input against the project root. The resolved path
+/// tracks how many components were pushed below the root: a `..`
+/// popping past the root escapes it, and no component pushed means
+/// the input names the root itself.
+fn resolve_input(input: &str, project_root: &Path) -> Result<String> {
+    let path = Path::new(input);
+    if path.is_absolute() {
+        return Ok(input.to_string());
+    }
+    let mut resolved = project_root.to_path_buf();
+    let mut depth = 0usize;
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if depth == 0 {
+                    return Err(anyhow!(
+                        "input {input:?} escapes the project root: relative inputs resolve against the recipe's directory and must stay under it"
+                    ));
+                }
+                depth -= 1;
+                resolved.pop();
+            }
+            _ => {
+                depth += 1;
+                resolved.push(component.as_os_str());
+            }
+        }
+    }
+    if depth == 0 {
+        return Err(anyhow!(
+            "input {input:?} resolves to the project root: relative inputs must name a file or directory under the recipe's directory"
+        ));
+    }
+    resolved
+        .to_str()
+        .map(str::to_string)
+        .ok_or_else(|| anyhow!("resolved input path is not valid UTF-8: {:?}", resolved))
 }
 
 #[cfg(test)]
@@ -82,6 +147,12 @@ mod tests {
             args: Vec::new(),
             runner: None,
         }
+    }
+
+    fn recipe_with_inputs(inputs: &[&str]) -> Recipe {
+        let mut recipe = hello_recipe();
+        recipe.inputs = inputs.iter().map(|s| s.to_string()).collect();
+        recipe
     }
 
     #[test]
@@ -159,5 +230,67 @@ mod tests {
         )
         .expect("valid recipe");
         assert_eq!(recipe.runner.as_deref(), Some("colima"));
+    }
+
+    #[test]
+    fn resolve_inputs_resolves_relative_paths_against_the_project_root() {
+        let recipe = recipe_with_inputs(&["input/greeting.txt", "./input/frames/"]);
+        assert_eq!(
+            recipe.resolve_inputs(Path::new("/home/me/app")).unwrap(),
+            vec![
+                "/home/me/app/input/greeting.txt",
+                "/home/me/app/input/frames"
+            ]
+        );
+    }
+
+    #[test]
+    fn resolve_inputs_keeps_absolute_paths_unchanged() {
+        let recipe = recipe_with_inputs(&["/home/me/data/frames", "/etc/ncbuild.conf"]);
+        assert_eq!(
+            recipe.resolve_inputs(Path::new("/home/me/app")).unwrap(),
+            vec!["/home/me/data/frames", "/etc/ncbuild.conf"]
+        );
+    }
+
+    #[test]
+    fn resolve_inputs_stays_inside_the_root_lexically() {
+        // "input/../src" never leaves the root, so it resolves like
+        // "src": only inputs popping past the root are rejected.
+        let recipe = recipe_with_inputs(&["input/../src"]);
+        assert_eq!(
+            recipe.resolve_inputs(Path::new("/home/me/app")).unwrap(),
+            vec!["/home/me/app/src"]
+        );
+    }
+
+    #[test]
+    fn resolve_inputs_rejects_escaping_the_project_root() {
+        for input in ["../outside.txt", "input/../../outside.txt"] {
+            let recipe = recipe_with_inputs(&[input]);
+            let err = recipe
+                .resolve_inputs(Path::new("/home/me/app"))
+                .expect_err("escapes the project root");
+            assert!(
+                err.to_string().contains("escapes the project root"),
+                "unexpected error for {input:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_inputs_rejects_inputs_resolving_to_the_root() {
+        // Mounting the whole project would silently expose files the
+        // recipe does not name, so the root itself is not an input.
+        for input in ["", "."] {
+            let recipe = recipe_with_inputs(&[input]);
+            let err = recipe
+                .resolve_inputs(Path::new("/home/me/app"))
+                .expect_err("resolves to the project root");
+            assert!(
+                err.to_string().contains("resolves to the project root"),
+                "unexpected error for {input:?}: {err}"
+            );
+        }
     }
 }

@@ -23,6 +23,11 @@ pub fn build_cwd(keep_containers: bool, store: Option<&str>) {
 
 fn build_cwd_inner(keep_containers: bool, store: Option<&str>) -> Result<()> {
     let recipe = Recipe::from_file(RECIPE_FILENAME)?;
+    // The recipe is loaded from the current directory, so the recipe
+    // file's directory — the project root relative inputs resolve
+    // against — is the current directory.
+    let project_root =
+        std::env::current_dir().context("failed to read the current directory")?;
 
     let store = Store::resolve(store)?;
     info!("Store path: {}", store.store_path());
@@ -49,7 +54,7 @@ fn build_cwd_inner(keep_containers: bool, store: Option<&str>) -> Result<()> {
         keep_containers,
     };
 
-    let output_path = runtime.block_on(builder.build(&recipe))?;
+    let output_path = runtime.block_on(builder.build(&recipe, &project_root))?;
 
     println!("{}", output_path);
     Ok(())

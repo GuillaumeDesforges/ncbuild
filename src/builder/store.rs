@@ -36,13 +36,16 @@ impl Store {
 
     /// The content-addressed hash of a build: the recipe hash (see
     /// `Recipe::hash`, which pins the format) folded with the hash of
-    /// the input contents (see `input_hash::hash`). The same recipe
-    /// built from the same input contents always yields the same hash,
-    /// and any input content change yields a different one. The
-    /// runner is excluded, through the recipe hash, so it never
-    /// changes store paths.
-    pub fn build_hash(recipe: &Recipe) -> Result<String> {
-        let input_hash = input_hash::hash(&recipe.inputs)
+    /// the input contents (see `input_hash::hash`). `inputs` must be
+    /// the recipe's inputs resolved to absolute host paths
+    /// (`Recipe::resolve_inputs`): the input hash covers their
+    /// contents, and the recipe hash covers the inputs as written, so
+    /// the same recipe built from the same input contents always
+    /// yields the same hash — from any checkout path — and any input
+    /// content change yields a different one. The runner is excluded,
+    /// through the recipe hash, so it never changes store paths.
+    pub fn build_hash(recipe: &Recipe, inputs: &[String]) -> Result<String> {
+        let input_hash = input_hash::hash(inputs)
             .with_context(|| format!("failed to hash the inputs of recipe {}", recipe.name))?;
         let mut hasher = Sha256::new();
         hasher.update(recipe.hash().as_bytes());
@@ -208,7 +211,7 @@ mod tests {
             runner: None,
         };
         let store = resolve(Some("/store"), None, None, None).unwrap();
-        let build_hash = Store::build_hash(&recipe).unwrap();
+        let build_hash = Store::build_hash(&recipe, &recipe.inputs).unwrap();
         let output_path = store.output_path(&build_hash, &recipe.name);
         assert_eq!(
             output_path,
@@ -268,13 +271,14 @@ mod tests {
         std::fs::write(&file, b"one").unwrap();
         let store = store_in(&dir);
 
+        let recipe = recipe_with_input(file.to_str().unwrap());
         let first = store.output_path(
-            &Store::build_hash(&recipe_with_input(file.to_str().unwrap())).unwrap(),
+            &Store::build_hash(&recipe, &recipe.inputs).unwrap(),
             "test",
         );
         std::fs::write(&file, b"two").unwrap();
         let second = store.output_path(
-            &Store::build_hash(&recipe_with_input(file.to_str().unwrap())).unwrap(),
+            &Store::build_hash(&recipe, &recipe.inputs).unwrap(),
             "test",
         );
 
@@ -288,16 +292,44 @@ mod tests {
         std::fs::write(&file, b"same").unwrap();
         let store = store_in(&dir);
 
+        let recipe = recipe_with_input(file.to_str().unwrap());
         let first = store.output_path(
-            &Store::build_hash(&recipe_with_input(file.to_str().unwrap())).unwrap(),
+            &Store::build_hash(&recipe, &recipe.inputs).unwrap(),
             "test",
         );
         let second = store.output_path(
-            &Store::build_hash(&recipe_with_input(file.to_str().unwrap())).unwrap(),
+            &Store::build_hash(&recipe, &recipe.inputs).unwrap(),
             "test",
         );
 
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn build_hash_is_independent_of_the_checkout_path() {
+        // The recipe hash covers inputs as written and the input hash
+        // covers contents only, so the same recipe checked out at two
+        // different paths must build to the same store path.
+        let checkout_a = temp_dir_for("checkout-a");
+        let checkout_b = temp_dir_for("checkout-b");
+        let recipe = recipe_with_input("input/greeting.txt");
+        for checkout in [&checkout_a, &checkout_b] {
+            std::fs::create_dir_all(checkout.join("input")).expect("failed to create the input dir");
+            std::fs::write(checkout.join("input/greeting.txt"), b"same contents")
+                .expect("failed to write the input");
+        }
+        let hash_a = Store::build_hash(&recipe, &recipe.resolve_inputs(&checkout_a).unwrap())
+            .unwrap();
+        let hash_b = Store::build_hash(&recipe, &recipe.resolve_inputs(&checkout_b).unwrap())
+            .unwrap();
+        assert_eq!(hash_a, hash_b);
+
+        // The contents still matter: change one checkout's input and
+        // the store path moves.
+        std::fs::write(checkout_b.join("input/greeting.txt"), b"changed").unwrap();
+        let changed = Store::build_hash(&recipe, &recipe.resolve_inputs(&checkout_b).unwrap())
+            .unwrap();
+        assert_ne!(changed, hash_b);
     }
 
     #[test]
@@ -307,15 +339,15 @@ mod tests {
         std::fs::write(&file, b"content").unwrap();
 
         let mut recipe = recipe_with_input(file.to_str().unwrap());
-        let without_runner = Store::build_hash(&recipe).unwrap();
+        let without_runner = Store::build_hash(&recipe, &recipe.inputs).unwrap();
         recipe.runner = Some("orbstack".to_string());
-        assert_eq!(Store::build_hash(&recipe).unwrap(), without_runner);
+        assert_eq!(Store::build_hash(&recipe, &recipe.inputs).unwrap(), without_runner);
     }
 
     #[test]
     fn missing_input_fails_loudly() {
         let recipe = recipe_with_input("/nonexistent/ncbuild-store-test/input");
-        let err = Store::build_hash(&recipe).unwrap_err();
+        let err = Store::build_hash(&recipe, &recipe.inputs).unwrap_err();
         assert!(err.to_string().contains("failed to hash"));
     }
 }
