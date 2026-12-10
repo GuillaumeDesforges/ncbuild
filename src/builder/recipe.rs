@@ -18,9 +18,9 @@ pub struct Recipe {
     #[serde(default)]
     pub args: Vec<String>,
     /// The OCI runner to run the build with: a well-known runner name
-    /// ("docker", "orbstack", "colima", "podman") or an explicit unix
-    /// socket ("unix:///path/to/socket"). None uses the default Docker
-    /// connection.
+    /// ("docker", "orbstack", "colima", "colima:<profile>", "podman") or
+    /// an explicit unix socket ("unix:///path/to/socket"). None uses
+    /// the default Docker connection.
     ///
     /// The runner does not change what the build produces, so it does
     /// not take part in the recipe hash.
@@ -132,6 +132,14 @@ mod tests {
         let mut recipe = hello_recipe();
         let without_runner = recipe.hash();
         recipe.runner = Some("orbstack".to_string());
+        assert_eq!(recipe.hash(), without_runner);
+    }
+
+    #[test]
+    fn colima_profile_runner_does_not_change_hash() {
+        let mut recipe = hello_recipe();
+        let without_runner = recipe.hash();
+        recipe.runner = Some("colima:work".to_string());
         assert_eq!(recipe.hash(), without_runner);
     }
 

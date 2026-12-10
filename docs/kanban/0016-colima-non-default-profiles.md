@@ -1,6 +1,6 @@
 # 0016 - Support non-default Colima profiles
 
-Status: In progress
+Status: Done
 
 From the 0008 Result section: "non-default colima profiles: ncbuild
 always connects to the `default` profile; the error message says so".
@@ -33,6 +33,28 @@ profile names that profile.
 
 ## Acceptance
 
-- [ ] A recipe can build on a non-default Colima profile
-- [ ] The error message names the missing profile
-- [ ] README documents profile selection
+- [x] A recipe can build on a non-default Colima profile
+- [x] The error message names the missing profile
+- [x] README documents profile selection
+
+## Result
+
+Implemented as the `colima:<profile>` runner string (e.g.
+`"runner": "colima:work"`), mapped to
+`$HOME/.colima/<profile>/docker.sock`; plain `colima` keeps meaning the
+`default` profile. Open questions resolved:
+
+- Syntax: the runner string, not a structured field — it stays one
+  optional field and needs no schema change.
+- Context detection: dropped as too magical; the profile is always
+  explicit in the recipe, so the same recipe builds identically on
+  any machine.
+
+The profile name is validated (non-empty, no `/`, and not `.` or `..`)
+because it is interpolated into a socket path. The missing-socket
+error names the profile and the command to start it, e.g.
+`colima socket not found at ~/.colima/work/docker.sock: is colima
+running? start the 'work' profile with: colima start -p work`. The
+runner (profile included) stays out of the recipe hash; unit tests
+cover profile mapping, the profile-naming error, and rejected profile
+names. The integration test (`tests/build_hello.sh`) still passes.
