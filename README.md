@@ -29,7 +29,7 @@ bind-mounted read-only at `/ncbuild/store/<name>`, where `<name>` is
 the input's own file or directory name — `/home/me/data/frames`
 appears at `/ncbuild/store/frames`. Recipes therefore do not depend on
 the host directory layout. `$out` is already the final store path
-(`/tmp/ncbuild/$hash-$name`, a hash of the recipe fields — not of the
+(`<store root>/$hash-$name`, a hash of the recipe fields — not of the
 input or output contents); ncbuild copies the directory out of the
 container to that same path and prints it on success.
 
@@ -45,6 +45,33 @@ ncbuild build
 
 - `--debug`: log at debug level (default info)
 - `--keep-containers`: keep the build container instead of removing it when the build fails, for inspection (ncbuild logs the container ID)
+- `--store`: directory for build outputs, see the Store section below
+
+## Store
+
+Build outputs live under a store root, one directory per recipe
+(`$hash-$name`). The root is, in order of precedence:
+
+- `--store` on the command line
+- the `NCBUILD_STORE` environment variable
+- the default: `$XDG_CACHE_HOME/ncbuild`, or `$HOME/.cache/ncbuild`
+  when `XDG_CACHE_HOME` is not set
+
+```bash
+ncbuild build --store /mnt/big-disk/ncbuild
+```
+
+An empty `--store` or `NCBUILD_STORE` value is treated as unset. A
+relative `--store` or `NCBUILD_STORE` path is used as-is, relative to
+the current directory; a relative `XDG_CACHE_HOME` is ignored (the XDG
+spec requires an absolute value) and the `$HOME` fallback applies.
+
+The default lives in the user's cache directory, so outputs survive a
+reboot. The store root does not change what a build produces: it is
+not part of the recipe hash, so the same recipe builds the same
+`$hash-$name` path under whichever root is configured. ncbuild checks
+the store root is writable — by creating and removing a scratch entry
+in it — before pulling anything.
 
 ## Runners
 
