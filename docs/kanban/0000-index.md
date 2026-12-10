@@ -11,7 +11,7 @@ below. New issues take the next free id.
 
 ## In progress
 
-(none)
+- [ ] [0018 - Diataxis documentation structure](0018-diataxis-docs.md)
 
 ## Backlog
 
