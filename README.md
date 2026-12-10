@@ -24,9 +24,15 @@ Write a recipe in `ncbuild.json`.
 
 The build writes its output to the directory given by the `$out`
 environment variable. `$out` is already the final store path
-(`/tmp/ncbuild/$hash-$name`, a hash of the recipe fields — not of the
-input or output contents); ncbuild copies the directory out of the
-container to that same path and prints it on success.
+(`/tmp/ncbuild/$hash-$name`): `$hash` covers the recipe fields and the
+contents of every input (files and directories are hashed
+recursively, ignoring modification times and permissions), so the
+same recipe built from the same input contents always lands on the
+same store path on any machine, and editing an input without touching
+the recipe produces a new path. ncbuild copies the directory out of
+the container to that same path and prints it on success. Rebuilding
+a recipe whose store path already exists overwrites it, so the path
+always holds the latest build's output.
 
 Then run in the same folder:
 

@@ -1,6 +1,6 @@
 # 0011 - Content-addressed store paths
 
-Status: In progress
+Status: Done
 
 Blocks: 0012 (the "cache hit by hash" acceptance criterion)
 
@@ -44,7 +44,62 @@ yields a different one, so stale outputs are never reused.
 
 ## Acceptance
 
-- [ ] Changing an input file's content changes the store path
-- [ ] Identical inputs and recipe produce the same store path across
+- [x] Changing an input file's content changes the store path
+- [x] Identical inputs and recipe produce the same store path across
       machines
-- [ ] README's hash paragraph updated to match
+- [x] README's hash paragraph updated to match
+
+## Result
+
+Store paths are now content-addressed. A new module
+`src/builder/input_hash.rs` hashes the inputs before the build;
+`Store::build_hash` folds that digest together with the recipe hash
+into the store-path hash. The build flow is otherwise unchanged.
+
+Decisions on the open questions:
+
+- **Input hashing scheme** (`input_hash::hash`, doc comment pins it):
+  one SHA-256 over the inputs in recipe order. A file contributes a
+  `file` literal, its byte length as 64-bit little-endian, then its
+  bytes; a directory contributes a `dir` literal then each entry
+  sorted by name, each entry followed by its recursively hashed
+  content. Content-only: mtimes, permissions and ownership are
+  ignored, so identical contents hash identically on any machine
+  (unit-tested). Symlinks are followed (a link hashes as its target);
+  sockets, fifos and devices fail loudly. Input paths are not in the
+  digest — they are already covered by the recipe hash, which
+  includes the `inputs` list.
+- **Where the fold happens**: `Recipe::hash()` is untouched — the
+  pinned hash test (`hash_is_stable`) still passes bit for bit, and
+  the `RecipeHashView` mechanism is unchanged. Input-content hashing
+  happens at build time in `Store::build_hash`, which is
+  `sha256(recipe_hash || input_hash)` over the two fixed-length hex
+  digests. `Store::output_path` now takes that precomputed build hash,
+  so inputs are read exactly once, before the build. The container
+  name uses the build hash too, so concurrent builds of the same
+  recipe with different input contents cannot collide on a container
+  name.
+- **Temp path proposal: rejected.** The issue assumed the output
+  content had to be part of the store path, forcing a two-phase
+  build. It does not: the path addresses the inputs plus recipe,
+  which are fully known before the build, so building straight into
+  `$out` in the container and copying out afterwards (the existing
+  flow) stays correct. A temp-then-rename would only be needed to
+  make extraction atomic, which the overwrite rule below makes
+  unnecessary.
+- **Output hashing: not done.** The input-side hash is sufficient
+  for the goal (stale outputs are never reused); hashing the output
+  to detect nondeterministic builds is a separate concern, left off
+  the board for now.
+- **Same store path on rebuild: overwrite, wholesale.** The same path
+  now implies the same recipe and input contents, so a rebuild
+  removes any existing output directory before extracting, and the
+  path always holds exactly the latest build's output (no stale-file
+  merging, unit- and e2e-verified). A genuine SHA-256 collision
+  between distinct builds is cryptographically negligible and not
+  handled. Skipping existing paths is deliberately left to issue
+  0012's cache.
+
+`runner` remains excluded from both digests (unit test
+`runner_does_not_change_build_hash`). README's store-path paragraph
+now describes the content-addressed hash and the overwrite behavior.
