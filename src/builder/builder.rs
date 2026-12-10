@@ -59,17 +59,7 @@ impl Builder {
             }
         }
 
-        let mounts: Vec<Mount> = recipe
-            .inputs
-            .iter()
-            .map(|input| Mount {
-                target: Some(input.clone()),
-                source: Some(input.clone()),
-                typ: Some(MountTypeEnum::BIND),
-                read_only: Some(true),
-                ..Default::default()
-            })
-            .collect();
+        let mounts = input_mounts(recipe)?;
 
         let container_name = format!("ncbuild-{}", recipe_hash);
         let created = self
@@ -203,6 +193,46 @@ impl Builder {
     }
 }
 
+/// Directory inputs are mounted under inside the build container, so
+/// builds see a fixed layout regardless of the host directory structure.
+const CONTAINER_STORE: &str = "/ncbuild/store";
+
+/// The path an input is mounted at inside the container: its flat name
+/// under the container store, e.g. `/home/me/data/frames` mounts at
+/// `/ncbuild/store/frames`. Store-path inputs (outputs of other
+/// recipes) use the same flat-name scheme.
+fn input_mount_target(input: &str) -> String {
+    let name = Path::new(input)
+        .file_name()
+        .map_or_else(|| input.to_string(), |name| name.to_string_lossy().into_owned());
+    format!("{CONTAINER_STORE}/{name}")
+}
+
+/// Bind-mount each input, read-only, under the container store.
+fn input_mounts(recipe: &Recipe) -> Result<Vec<Mount>> {
+    let mut mounts: Vec<Mount> = Vec::with_capacity(recipe.inputs.len());
+    for input in &recipe.inputs {
+        let target = input_mount_target(input);
+        if mounts
+            .iter()
+            .any(|mount| mount.target.as_deref() == Some(target.as_str()))
+        {
+            return Err(anyhow!(
+                "inputs would collide on {target}: inputs mount by name under {CONTAINER_STORE}, so same-named inputs must be renamed"
+            ));
+        }
+        debug!("Mounting input {} at {}", input, target);
+        mounts.push(Mount {
+            target: Some(target),
+            source: Some(input.clone()),
+            typ: Some(MountTypeEnum::BIND),
+            read_only: Some(true),
+            ..Default::default()
+        });
+    }
+    Ok(mounts)
+}
+
 /// Extract a tar archive as returned by the Docker API into `dest`.
 /// The archive members are prefixed with the basename of the requested
 /// path, which is stripped so the content lands directly in `dest`.
@@ -226,4 +256,66 @@ fn extract_tar_to(tar_bytes: &[u8], dest: &Path) -> Result<()> {
             .with_context(|| format!("failed to extract {:?}", relative))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn recipe_with_inputs(inputs: &[&str]) -> Recipe {
+        Recipe {
+            name: "test".to_string(),
+            build_docker_image: "alpine".to_string(),
+            inputs: inputs.iter().map(|s| s.to_string()).collect(),
+            executable: "/bin/sh".to_string(),
+            args: Vec::new(),
+            runner: None,
+        }
+    }
+
+    #[test]
+    fn input_mount_target_uses_the_flat_name() {
+        assert_eq!(
+            input_mount_target("/home/me/data/frames"),
+            "/ncbuild/store/frames"
+        );
+        assert_eq!(
+            input_mount_target("/etc/ncbuild.conf"),
+            "/ncbuild/store/ncbuild.conf"
+        );
+    }
+
+    #[test]
+    fn input_mount_target_strips_trailing_slashes() {
+        assert_eq!(
+            input_mount_target("/home/me/data/frames/"),
+            "/ncbuild/store/frames"
+        );
+    }
+
+    #[test]
+    fn input_mounts_bind_read_only_under_the_container_store() {
+        let mounts = input_mounts(&recipe_with_inputs(&["/home/me/data/frames", "/tmp/a.txt"]))
+            .expect("distinct inputs mount");
+        assert_eq!(mounts.len(), 2);
+        assert_eq!(mounts[0].target.as_deref(), Some("/ncbuild/store/frames"));
+        assert_eq!(mounts[0].source.as_deref(), Some("/home/me/data/frames"));
+        assert_eq!(mounts[0].typ, Some(MountTypeEnum::BIND));
+        assert_eq!(mounts[0].read_only, Some(true));
+        assert_eq!(mounts[1].target.as_deref(), Some("/ncbuild/store/a.txt"));
+        assert_eq!(mounts[1].read_only, Some(true));
+    }
+
+    #[test]
+    fn recipe_without_inputs_has_no_mounts() {
+        let mounts = input_mounts(&recipe_with_inputs(&[])).expect("no inputs to collide");
+        assert!(mounts.is_empty());
+    }
+
+    #[test]
+    fn same_named_inputs_are_rejected() {
+        let err = input_mounts(&recipe_with_inputs(&["/a/src", "/b/src"]))
+            .expect_err("same-named inputs collide");
+        assert!(err.to_string().contains("/ncbuild/store/src"));
+    }
 }

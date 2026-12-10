@@ -10,20 +10,25 @@ Write a recipe in `ncbuild.json`.
 {
   "name": "hello",
   "build_docker_image": "bitnami/minideb",
+  "inputs": ["/home/me/greeting.txt"],
   "executable": "/bin/sh",
-  "args": ["-c", "mkdir -p $out && echo 'hello world' > $out/hello.txt"]
+  "args": ["-c", "mkdir -p $out && cp /ncbuild/store/greeting.txt $out/hello.txt"]
 }
 ```
 
 - `name`: name of the recipe
 - `build_docker_image`: the Docker image to build the output within
-- `inputs`: absolute host paths of files or directories the build reads (bind-mounted read-only at the same path inside the container)
+- `inputs`: absolute host paths of files or directories the build reads (bind-mounted read-only under `/ncbuild/store/` inside the container, see below)
 - `executable`: name or path to the executable to run the build
 - `args`: arguments to pass to the executable
 - `runner`: the OCI runner to build with (see below); optional
 
-The build writes its output to the directory given by the `$out`
-environment variable. `$out` is already the final store path
+Inside the build container the layout is fixed: the output directory
+is given by the `$out` environment variable and each input is
+bind-mounted read-only at `/ncbuild/store/<name>`, where `<name>` is
+the input's own file or directory name — `/home/me/data/frames`
+appears at `/ncbuild/store/frames`. Recipes therefore do not depend on
+the host directory layout. `$out` is already the final store path
 (`/tmp/ncbuild/$hash-$name`, a hash of the recipe fields — not of the
 input or output contents); ncbuild copies the directory out of the
 container to that same path and prints it on success.
