@@ -11,7 +11,7 @@ below. New issues take the next free id.
 
 ## In progress
 
-- [ ] [0018 - Diataxis documentation structure](0018-diataxis-docs.md)
+(none)
 
 ## Backlog
 
@@ -35,6 +35,7 @@ below. New issues take the next free id.
 - [x] [0014 - Document the CLI flags in the README](0014-document-cli-flags.md)
 - [x] [0015 - Remote runner endpoints (ssh, tcp)](0015-remote-runner-endpoints.md)
 - [x] [0016 - Support non-default Colima profiles](0016-colima-non-default-profiles.md)
+- [x] [0018 - Diataxis documentation structure](0018-diataxis-docs.md)
 
 ## Issue template
 
