@@ -36,6 +36,10 @@ impl Builder {
         container_args.push(recipe.executable.clone());
         container_args.extend(recipe.args.iter().cloned());
 
+        // Prepare the mounts before anything expensive: invalid or
+        // colliding inputs fail fast, before the image pull.
+        let mounts = input_mounts(recipe)?;
+
         if self.docker.inspect_image(&recipe.build_docker_image).await.is_ok() {
             debug!("Image {} already present locally", recipe.build_docker_image);
         } else {
@@ -58,8 +62,6 @@ impl Builder {
                 }
             }
         }
-
-        let mounts = input_mounts(recipe)?;
 
         let container_name = format!("ncbuild-{}", recipe_hash);
         let created = self
@@ -193,32 +195,44 @@ impl Builder {
     }
 }
 
-/// Directory inputs are mounted under inside the build container, so
-/// builds see a fixed layout regardless of the host directory structure.
+/// Inputs are mounted under this directory inside the build container,
+/// so builds see a fixed layout regardless of the host directory
+/// structure.
 const CONTAINER_STORE: &str = "/ncbuild/store";
 
 /// The path an input is mounted at inside the container: its flat name
 /// under the container store, e.g. `/home/me/data/frames` mounts at
 /// `/ncbuild/store/frames`. Store-path inputs (outputs of other
 /// recipes) use the same flat-name scheme.
-fn input_mount_target(input: &str) -> String {
-    let name = Path::new(input)
-        .file_name()
-        .map_or_else(|| input.to_string(), |name| name.to_string_lossy().into_owned());
-    format!("{CONTAINER_STORE}/{name}")
+fn input_mount_target(input: &str) -> Result<String> {
+    let name = Path::new(input).file_name().ok_or_else(|| {
+        anyhow!("input {input:?} cannot be mounted under {CONTAINER_STORE}: inputs must be non-empty paths with a file name")
+    })?;
+    Ok(format!("{CONTAINER_STORE}/{}", name.to_string_lossy()))
 }
 
 /// Bind-mount each input, read-only, under the container store.
+/// Inputs listed twice are mounted once; two different inputs with
+/// the same name are rejected, as they would collide on one target.
 fn input_mounts(recipe: &Recipe) -> Result<Vec<Mount>> {
     let mut mounts: Vec<Mount> = Vec::with_capacity(recipe.inputs.len());
     for input in &recipe.inputs {
-        let target = input_mount_target(input);
         if mounts
             .iter()
-            .any(|mount| mount.target.as_deref() == Some(target.as_str()))
+            .any(|mount| mount.source.as_deref() == Some(input.as_str()))
+        {
+            debug!("Input {} listed twice, mounting it once", input);
+            continue;
+        }
+        let target = input_mount_target(input)?;
+        if let Some(existing) = mounts
+            .iter()
+            .find(|mount| mount.target.as_deref() == Some(target.as_str()))
         {
             return Err(anyhow!(
-                "inputs would collide on {target}: inputs mount by name under {CONTAINER_STORE}, so same-named inputs must be renamed"
+                "inputs {} and {} would both mount at {target}: inputs mount by name under {CONTAINER_STORE}, so same-named inputs must be renamed",
+                existing.source.as_deref().unwrap_or_default(),
+                input
             ));
         }
         debug!("Mounting input {} at {}", input, target);
@@ -276,11 +290,11 @@ mod tests {
     #[test]
     fn input_mount_target_uses_the_flat_name() {
         assert_eq!(
-            input_mount_target("/home/me/data/frames"),
+            input_mount_target("/home/me/data/frames").unwrap(),
             "/ncbuild/store/frames"
         );
         assert_eq!(
-            input_mount_target("/etc/ncbuild.conf"),
+            input_mount_target("/etc/ncbuild.conf").unwrap(),
             "/ncbuild/store/ncbuild.conf"
         );
     }
@@ -288,9 +302,20 @@ mod tests {
     #[test]
     fn input_mount_target_strips_trailing_slashes() {
         assert_eq!(
-            input_mount_target("/home/me/data/frames/"),
+            input_mount_target("/home/me/data/frames/").unwrap(),
             "/ncbuild/store/frames"
         );
+    }
+
+    #[test]
+    fn input_mount_target_rejects_paths_without_a_file_name() {
+        for input in ["", "/", "/data/.."] {
+            let err = input_mount_target(input).expect_err("no name to mount under");
+            assert!(
+                err.to_string().contains("must be non-empty paths with a file name"),
+                "unexpected error for {input:?}: {err}"
+            );
+        }
     }
 
     #[test]
@@ -317,5 +342,16 @@ mod tests {
         let err = input_mounts(&recipe_with_inputs(&["/a/src", "/b/src"]))
             .expect_err("same-named inputs collide");
         assert!(err.to_string().contains("/ncbuild/store/src"));
+        assert!(err.to_string().contains("/a/src"));
+        assert!(err.to_string().contains("/b/src"));
+    }
+
+    #[test]
+    fn inputs_listed_twice_are_mounted_once() {
+        let mounts = input_mounts(&recipe_with_inputs(&["/a/src", "/a/src", "/b/lib"]))
+            .expect("exact duplicates are deduped");
+        assert_eq!(mounts.len(), 2);
+        assert_eq!(mounts[0].source.as_deref(), Some("/a/src"));
+        assert_eq!(mounts[1].source.as_deref(), Some("/b/lib"));
     }
 }
