@@ -107,14 +107,39 @@ Decisions on the open questions:
   updated accordingly (it asserted stale-file removal on a same-hash
   rebuild, which is now a cache-hit skip).
 - **Container name collision** (the CI-breaking 409): before creating
-  a container, ncbuild force-removes any existing container with the
-  deterministic name `ncbuild-<build hash>` — it is ncbuild's own
-  namespaced name, so a leftover is from a crashed or
-  `--keep-containers` run (or a concurrent build of the same recipe).
+  a container, ncbuild inspects the deterministic name
+  `ncbuild-<build hash>` and removes a leftover — a stopped container
+  from a crashed or `--keep-containers` run. A RUNNING container with
+  the name belongs to a live build of the same recipe: force-removing
+  it would kill that build (a concurrent `ncbuild` of the same recipe
+  did exactly that before this fix), so ncbuild refuses with
+  `another ncbuild build of recipe X is in progress: container ... is
+  running, wait for it to finish or remove the container yourself`.
+  ncbuild's own containers are labeled `org.ncbuild=true`.
   `--keep-containers` semantics are preserved: the failed build's
   container is kept for inspection until the next build of the same
-  recipe removes it. Verified live by planting a stale container with
-  the exact name and rebuilding successfully.
+  recipe removes it. Both paths verified live against Docker.
+- **Failure propagation**: bollard maps a nonzero wait status to a
+  stream error carrying the exit code (`DockerContainerWaitError`),
+  which previously surfaced as an empty "Docker container wait error:"
+  with the build's logs never printed. The wait result is now matched,
+  the exit code extracted, the container logs ALWAYS printed (they are
+  the main clue when the build fails), and the error prefixed with the
+  recipe name: `recipe boom failed: container exited with status 7`.
+  A failed recipe stops its consumers (`recipe consumer: dependency
+  boom failed: ...`), and the scheduler awaits every task before
+  returning — unrelated recipes run to completion and clean up their
+  containers — then reports the first error and logs the rest
+  (`recipe X also failed: ...`).
+- **Project parsing**: `ncbuild.json` is parsed by shape first: a
+  single object is deserialized with serde's usual line/column errors;
+  a list is deserialized element by element, so a bad recipe reports
+  `failed to parse the recipe at index N in ncbuild.json: missing
+  field "executable"` instead of an untagged enum's "no variant
+  matched". An empty list and non-object/non-list files are rejected.
+  Recipe names must also not be `.` or `..`: they are interpolated into
+  the consumer mount point `/ncbuild/store/<name>`, where `..` would
+  shadow the container store root.
 
 Known limitation, accepted for simplicity: the up-to-date check is
 `output path exists`. A store path left partial by a crash mid-extract
@@ -123,10 +148,16 @@ rebuild. Atomic temp-dir-then-rename extraction would close this and
 remains future work.
 
 Tests: unit tests for toposort/cycle naming, project validation
-(unique/usable names, unknown and duplicate dependencies), planning
-(order, dep wiring, cache-hit flag, transitive hash change), mounts
-(dependency mounts and input collision) and hash folding
-(`store.rs`); `tests/build_hello.sh` (single recipe, cache-hit skip)
-and the new `tests/build_graph.sh` (3-recipe graph built concurrently
-with a dependency reading its dependency's output, cache-hit skips,
-cycle rejection) both pass against live Docker.
+(unique/usable names, unknown and duplicate dependencies, bad recipe
+index reporting), planning (order, dep wiring, cache-hit flag,
+transitive hash change), mounts (dependency mounts and input
+collision) and hash folding (`store.rs`); `tests/build_hello.sh`
+(single recipe, cache-hit skip) and `tests/build_graph.sh` (3-recipe
+graph built concurrently with a dependency reading its dependency's
+output, cache-hit skips, cycle rejection, a failing recipe whose
+error names the recipe and exit status with its logs shown, the
+consumer not run, the unrelated recipe completed and no container
+left behind, and a timing assertion that two independent 3s recipes
+finish in under 5s) both pass against live Docker, alongside manual
+live checks of the cross-process same-recipe refusal and the
+leftover-container removal.

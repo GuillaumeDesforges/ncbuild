@@ -32,15 +32,20 @@ pub fn load(path: &str) -> Result<Vec<Recipe>> {
 
 /// Reject projects whose recipes cannot be scheduled or whose store
 /// paths and mount points cannot be built: names must be unique,
-/// non-empty and free of path separators (they name the store output
-/// directory and the dependency mount point), and `depends_on` must
+/// non-empty, free of path separators and not `.` or `..` (they name
+/// the store output directory and the dependency mount point, where
+/// `..` would shadow the container store root), and `depends_on` must
 /// name existing recipes, at most once each.
 fn validate(recipes: &[Recipe]) -> Result<()> {
     let mut names: HashMap<&str, ()> = HashMap::with_capacity(recipes.len());
     for recipe in recipes {
-        if recipe.name.is_empty() || recipe.name.contains('/') {
+        if recipe.name.is_empty()
+            || recipe.name.contains('/')
+            || recipe.name == "."
+            || recipe.name == ".."
+        {
             return Err(anyhow!(
-                "recipe name {:?} is not usable: names must be non-empty and contain no path separator, as they name the store output directory and the dependency mount point",
+                "recipe name {:?} is not usable: names must be non-empty, not '.' or '..', and contain no path separator, as they name the store output directory and the dependency mount point",
                 recipe.name
             ));
         }
@@ -263,10 +268,13 @@ mod tests {
 
     #[test]
     fn validate_rejects_empty_and_pathy_names() {
-        for name in ["", "hello/world"] {
+        for name in ["", "hello/world", ".", ".."] {
             let recipes = vec![recipe(name, &[])];
             let err = validate(&recipes).expect_err("unusable names are rejected");
-            assert!(err.to_string().contains("no path separator"));
+            assert!(
+                err.to_string().contains("no path separator") || err.to_string().contains("'..'"),
+                "unexpected error for {name:?}: {err}"
+            );
         }
     }
 

@@ -1,7 +1,8 @@
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
+use std::io::Read;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Recipe {
@@ -66,26 +67,48 @@ fn no_dependencies(depends_on: &&[String]) -> bool {
     depends_on.is_empty()
 }
 
-/// A project file: either a single recipe (a JSON object, the
-/// historical format) or a list of recipes (a JSON array).
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Project {
-    Single(Recipe),
-    Multiple(Vec<Recipe>),
-}
-
 impl Recipe {
-    /// Read the recipes of a project file: one recipe for an object,
-    /// several for an array.
+    /// Read the recipes of a project file: one recipe for a JSON
+    /// object, several for a JSON array. The shape is parsed first and
+    /// each recipe of a list is then parsed on its own, so a bad
+    /// recipe is reported with its index and its field error — an
+    /// untagged enum would bury both in a generic "no variant
+    /// matched".
     pub fn all_from_file(path: &str) -> Result<Vec<Recipe>> {
-        let file = File::open(path).with_context(|| format!("failed to open {}", path))?;
-        let project = serde_json::from_reader(file)
-            .with_context(|| format!("failed to parse {} as a recipe or a list of recipes", path))?;
-        Ok(match project {
-            Project::Single(recipe) => vec![recipe],
-            Project::Multiple(recipes) => recipes,
-        })
+        let mut file = File::open(path).with_context(|| format!("failed to open {}", path))?;
+        let mut content = String::new();
+        file.read_to_string(&mut content)
+            .with_context(|| format!("failed to read {}", path))?;
+        let shape: serde_json::Value =
+            serde_json::from_str(&content).with_context(|| format!("failed to parse {}", path))?;
+        match shape {
+            serde_json::Value::Array(recipe_values) => {
+                if recipe_values.is_empty() {
+                    return Err(anyhow!(
+                        "failed to parse {}: the recipe list is empty",
+                        path
+                    ));
+                }
+                let mut recipes = Vec::with_capacity(recipe_values.len());
+                for (index, value) in recipe_values.iter().enumerate() {
+                    let recipe: Recipe = serde_json::from_value(value.clone()).with_context(
+                        || format!("failed to parse the recipe at index {} in {}", index, path),
+                    )?;
+                    recipes.push(recipe);
+                }
+                Ok(recipes)
+            }
+            serde_json::Value::Object(_) => {
+                let recipe: Recipe = serde_json::from_str(&content)
+                    .with_context(|| format!("failed to parse {}", path))?;
+                Ok(vec![recipe])
+            }
+            other => Err(anyhow!(
+                "failed to parse {}: expected a recipe object or a list of recipes, found {}",
+                path,
+                other
+            )),
+        }
     }
 
     pub fn hash(&self) -> String {
@@ -279,6 +302,62 @@ mod tests {
         let recipes = Recipe::all_from_file(path.to_str().unwrap()).unwrap();
         assert_eq!(recipes.len(), 2);
         assert_eq!(recipes[1].depends_on, vec!["hello".to_string()]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn all_from_file_names_the_bad_recipe_of_a_list() {
+        // An untagged enum reports "data did not match any variant"
+        // for this file, with no index and no field.
+        let dir = temp_dir_for("bad-recipe");
+        let path = dir.join("ncbuild.json");
+        std::fs::write(
+            &path,
+            r#"[
+                {"name":"hello","build_docker_image":"alpine","executable":"/bin/sh"},
+                {"name":"world","build_docker_image":"alpine"}
+            ]"#,
+        )
+        .unwrap();
+        let err = Recipe::all_from_file(path.to_str().unwrap()).unwrap_err();
+        let chain = format!("{:#}", err);
+        assert!(chain.contains("index 1"), "no index in: {chain}");
+        assert!(chain.contains("missing field"), "no field error in: {chain}");
+        assert!(chain.contains("executable"), "no field name in: {chain}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn all_from_file_rejects_an_empty_list() {
+        let dir = temp_dir_for("empty-list");
+        let path = dir.join("ncbuild.json");
+        std::fs::write(&path, "[]").unwrap();
+        let err = Recipe::all_from_file(path.to_str().unwrap()).unwrap_err();
+        assert!(err.to_string().contains("empty"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn all_from_file_rejects_a_non_object_non_list() {
+        let dir = temp_dir_for("bad-shape");
+        let path = dir.join("ncbuild.json");
+        std::fs::write(&path, "42").unwrap();
+        let err = Recipe::all_from_file(path.to_str().unwrap()).unwrap_err();
+        assert!(err.to_string().contains("expected a recipe object or a list of recipes"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn all_from_file_keeps_single_recipe_errors_precise() {
+        // The single-recipe object is parsed from the file text, so
+        // errors keep the line and column serde reports.
+        let dir = temp_dir_for("bad-single");
+        let path = dir.join("ncbuild.json");
+        std::fs::write(&path, r#"{"name":"hello","build_docker_image":"alpine"}"#).unwrap();
+        let err = Recipe::all_from_file(path.to_str().unwrap()).unwrap_err();
+        let chain = format!("{:#}", err);
+        assert!(chain.contains("missing field"), "no field error in: {chain}");
+        assert!(chain.contains("executable"), "no field name in: {chain}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

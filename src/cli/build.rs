@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::{anyhow, Context, Result};
 use bollard::{Docker, API_DEFAULT_VERSION};
 use futures_util::FutureExt;
-use log::info;
+use log::{info, warn};
 use tokio::sync::Semaphore;
 use tokio::task::{JoinError, JoinHandle};
 
@@ -108,8 +108,10 @@ fn build_cwd_inner(keep_containers: bool, store: Option<&str>) -> Result<()> {
 /// dependency's handle exists before its consumers spawn.
 ///
 /// An up-to-date recipe (a cache hit) skips its container and only
-/// logs. Returns the output paths in the same topological order; a
-/// failed recipe fails the whole build with its error.
+/// logs. Returns the output paths in the same topological order. A
+/// failed recipe fails the whole build with its error — after every
+/// task has been awaited, so no container is left running — and any
+/// further failure is logged.
 async fn build_graph(
     planned: &[PlannedRecipe],
     builders: &HashMap<Option<String>, Arc<Builder>>,
@@ -186,7 +188,12 @@ async fn build_graph(
         );
     }
 
+    // Await every task before returning: returning on the first
+    // error would drop the remaining handles mid-flight, leaving
+    // their containers running with nobody left to remove them. The
+    // first error is still the one reported; the others are logged.
     let mut output_paths = Vec::with_capacity(planned.len());
+    let mut first_error: Option<anyhow::Error> = None;
     for (item, handle) in planned.iter().zip(handles) {
         match handle
             .expect("every recipe has a handle")
@@ -199,13 +206,30 @@ async fn build_graph(
                     .ok_or_else(|| anyhow!("output path is not valid UTF-8: {:?}", item.output_path))?;
                 output_paths.push(output_path.to_string());
             }
-            Ok(Err(message)) => return Err(anyhow!("{}", message)),
+            Ok(Err(message)) => {
+                if first_error.is_none() {
+                    first_error = Some(anyhow!("{}", message));
+                } else {
+                    warn!("recipe {} also failed: {}", item.recipe.name, message);
+                }
+            }
             Err(message) => {
-                return Err(anyhow!("recipe {} task failed: {}", item.recipe.name, message));
+                if first_error.is_none() {
+                    first_error = Some(anyhow!(
+                        "recipe {} task failed: {}",
+                        item.recipe.name,
+                        message
+                    ));
+                } else {
+                    warn!("recipe {} task also failed: {}", item.recipe.name, message);
+                }
             }
         }
     }
-    Ok(output_paths)
+    match first_error {
+        Some(err) => Err(err),
+        None => Ok(output_paths),
+    }
 }
 
 /// Fail fast unless the build can actually write to the store root.

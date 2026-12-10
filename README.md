@@ -100,7 +100,7 @@ object remains valid and builds exactly as before.
 `ncbuild build` accepts the following flags:
 
 - `--debug`: log at debug level (default info)
-- `--keep-containers`: keep the build container instead of removing it when the build fails, for inspection (ncbuild logs the container ID). Container names are deterministic (`ncbuild-<build hash>`), so the next build of the same recipe removes the leftover container before creating its own.
+- `--keep-containers`: keep the build container instead of removing it when the build fails, for inspection (ncbuild logs the container ID). Container names are deterministic (`ncbuild-<build hash>`), so the next build of the same recipe removes the leftover container before creating its own; a still-running one is another build of the same recipe, and that build fails with an error naming it instead of killing the container.
 - `--store`: directory for build outputs, see the Store section below
 
 ## Store
