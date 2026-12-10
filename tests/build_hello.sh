@@ -41,18 +41,19 @@ if [ ! "$(cat "$filepath")" == "$expected" ]; then
   exit 1
 fi
 
-# Rebuild the same recipe and inputs: the store path must be the same,
-# and the rebuild must replace the path wholesale, so a stale file
-# planted after the first build does not survive it.
-stale_file="$build_output_path/stale-from-previous-build.txt"
-touch "$stale_file"
-rebuild_output_path="$(ncbuild build --store "$store_dir")"
+# Rebuild the same recipe and inputs: the store path must be the
+# same, and the rebuild is a cache hit — the output already exists,
+# so the build is skipped instead of rerun.
+rebuild_err="$(mktemp)"
+trap 'rm -rf "$store_dir" "$rebuild_err"' EXIT
+rebuild_output_path="$(ncbuild build --store "$store_dir" 2>"$rebuild_err")"
 if [ "$rebuild_output_path" != "$build_output_path" ]; then
   echo "Failed: rebuild produced $rebuild_output_path, expected $build_output_path"
   exit 1
 fi
-if [ -f "$stale_file" ]; then
-  echo "Failed: $stale_file survived the rebuild"
+if ! grep -q "Recipe hello is up to date at $build_output_path" "$rebuild_err"; then
+  echo "Failed: the rebuild was not skipped as up to date"
+  cat "$rebuild_err"
   exit 1
 fi
 if [ ! "$(cat "$filepath")" == "$expected" ]; then

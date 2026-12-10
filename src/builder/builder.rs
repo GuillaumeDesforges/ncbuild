@@ -1,4 +1,5 @@
 use std::io::Cursor;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
@@ -13,8 +14,12 @@ use bollard::Docker;
 use futures_util::StreamExt;
 use log::{debug, info, warn};
 
-use crate::builder::recipe::Recipe;
+use crate::builder::graph::PlannedRecipe;
 use crate::builder::store::Store;
+
+/// Label marking ncbuild's own containers, so they can be told apart
+/// from anything else that happens to hold a `ncbuild-*` name.
+const CONTAINER_LABEL: &str = "org.ncbuild";
 
 pub struct Builder {
     pub docker: Docker,
@@ -23,18 +28,19 @@ pub struct Builder {
 }
 
 impl Builder {
-    /// Build `recipe`, resolving its relative inputs against
-    /// `project_root`: the recipe file's directory.
-    pub async fn build(&self, recipe: &Recipe, project_root: &Path) -> Result<String> {
-        // Resolve the inputs before anything else: relative inputs
-        // must become absolute host paths before they are hashed and
-        // mounted, and an input escaping the project root fails fast,
-        // before the image pull.
-        let inputs = recipe.resolve_inputs(project_root)?;
-        // Hash the inputs before building: the store path is
-        // content-addressed, so it must be known before the build runs.
-        let build_hash = Store::build_hash(recipe, &inputs)?;
-        let output_path = self.store.output_path(&build_hash, &recipe.name);
+    /// Build one planned recipe: run its container and copy the
+    /// output to its content-addressed store path. The plan (see
+    /// `graph::plan`) computed the build hash, the output path and
+    /// the dependency outputs before anything expensive runs.
+    pub async fn build(&self, planned: &PlannedRecipe) -> Result<String> {
+        self.build_inner(planned)
+            .await
+            .with_context(|| format!("recipe {} failed", planned.recipe.name))
+    }
+
+    async fn build_inner(&self, planned: &PlannedRecipe) -> Result<String> {
+        let recipe = &planned.recipe;
+        let output_path = &planned.output_path;
         let output_path_str = output_path
             .to_str()
             .ok_or_else(|| anyhow!("output path is not valid UTF-8: {:?}", output_path))?;
@@ -47,7 +53,7 @@ impl Builder {
 
         // Prepare the mounts before anything expensive: invalid or
         // colliding inputs fail fast, before the image pull.
-        let mounts = input_mounts(&inputs)?;
+        let mounts = input_mounts(&planned.inputs, &planned.dependencies)?;
 
         if self.docker.inspect_image(&recipe.build_docker_image).await.is_ok() {
             debug!("Image {} already present locally", recipe.build_docker_image);
@@ -72,7 +78,17 @@ impl Builder {
             }
         }
 
-        let container_name = format!("ncbuild-{}", build_hash);
+        let container_name = format!("ncbuild-{}", planned.build_hash);
+        // The container name is deterministic (ncbuild-<build hash>), so
+        // a leftover from a crashed or --keep-containers run of the same
+        // recipe would make the create call fail with a 409. The name is
+        // ncbuild's own namespace: remove the leftover before creating
+        // the new one. Kept containers stay for inspection until their
+        // recipe is built again. A running container with the name
+        // belongs to a live build, though: removing it would kill that
+        // build, so refuse instead.
+        self.remove_leftover_container(&container_name, &recipe.name)
+            .await?;
         let created = self
             .docker
             .create_container(
@@ -83,6 +99,10 @@ impl Builder {
                     env: Some(vec![format!("out={}", output_path_str)]),
                     attach_stdout: Some(true),
                     attach_stderr: Some(true),
+                    labels: Some(HashMap::from([(
+                        CONTAINER_LABEL.to_string(),
+                        "true".to_string(),
+                    )])),
                     host_config: Some(HostConfig {
                         mounts: Some(mounts),
                         ..Default::default()
@@ -95,7 +115,7 @@ impl Builder {
         debug!("Created container {}", created.id);
 
         let result = self
-            .run_container(&container_name, &created.id, &output_path)
+            .run_container(&container_name, &created.id, output_path)
             .await;
 
         if result.is_err() && self.keep_containers {
@@ -115,6 +135,54 @@ impl Builder {
         }
 
         result.map(|_| output_path_str.to_string())
+    }
+
+    /// Remove a leftover container holding this build's name, refusing
+    /// when one is still running: force-removing it would kill the
+    /// live build that owns it — with the deterministic name, that is
+    /// another ncbuild build of the same recipe.
+    async fn remove_leftover_container(
+        &self,
+        container_name: &str,
+        recipe_name: &str,
+    ) -> Result<()> {
+        let inspect =
+            match self
+                .docker
+                .inspect_container(
+                    container_name,
+                    None::<bollard::query_parameters::InspectContainerOptions>,
+                )
+                .await
+            {
+                Ok(inspect) => inspect,
+                Err(err) => {
+                    // No leftover container holds the name: nothing to
+                    // remove. Any other failure resurfaces at the
+                    // create call with its own error.
+                    debug!("No leftover container {}: {}", container_name, err);
+                    return Ok(());
+                }
+            };
+        if inspect
+            .state
+            .as_ref()
+            .and_then(|state| state.running)
+            .is_some_and(|running| running)
+        {
+            return Err(anyhow!(
+                "another ncbuild build of recipe {recipe_name} is in progress: container {container_name} is running, wait for it to finish or remove the container yourself"
+            ));
+        }
+        debug!("Removing leftover container {}", container_name);
+        self.docker
+            .remove_container(
+                container_name,
+                Some(RemoveContainerOptionsBuilder::new().force(true).build()),
+            )
+            .await
+            .with_context(|| format!("failed to remove the leftover container {container_name}"))?;
+        Ok(())
     }
 
     /// The `platform` parameter of the image pull API must be an explicit
@@ -149,15 +217,30 @@ impl Builder {
         let response = wait_stream
             .next()
             .await
-            .ok_or_else(|| anyhow!("container wait stream ended unexpectedly"))??;
-        if response.status_code != 0 {
-            return Err(anyhow!(
-                "Container exited with status {}",
-                response.status_code
-            ));
-        }
+            .ok_or_else(|| anyhow!("container wait stream ended unexpectedly"))?;
+        // bollard maps a nonzero exit status to a stream error carrying
+        // the status code (see its wait_container), so a failing build
+        // surfaces here as an error, not as a status_code left to check.
+        let exit_code = match response {
+            Ok(response) => response.status_code,
+            Err(bollard::errors::Error::DockerContainerWaitError { error, code }) => {
+                if !error.is_empty() {
+                    warn!("Container {} wait error: {}", container_id, error);
+                }
+                code
+            }
+            Err(err) => {
+                return Err(anyhow!("failed to wait for container {}: {}", container_id, err));
+            }
+        };
 
+        // The build's own output is the main clue when it fails, so
+        // print the logs whether it exited zero or not.
         self.print_container_logs(container_name).await;
+
+        if exit_code != 0 {
+            return Err(anyhow!("container exited with status {}", exit_code));
+        }
 
         // Copy the output from the container to the host's store.
         let mut download_stream = self.docker.download_from_container(
@@ -237,8 +320,11 @@ fn input_mount_target(input: &str) -> Result<String> {
 /// Bind-mount each input, read-only, under the container store.
 /// Inputs listed twice are mounted once; two different inputs with
 /// the same name are rejected, as they would collide on one target.
-fn input_mounts(inputs: &[String]) -> Result<Vec<Mount>> {
-    let mut mounts: Vec<Mount> = Vec::with_capacity(inputs.len());
+/// The output of each dependency mounts like an input, read-only at
+/// `/ncbuild/store/<recipe name>`: consumers reference it by the
+/// dependency's name, without knowing its content-addressed path.
+fn input_mounts(inputs: &[String], dependencies: &[(String, PathBuf)]) -> Result<Vec<Mount>> {
+    let mut mounts: Vec<Mount> = Vec::with_capacity(inputs.len() + dependencies.len());
     for input in inputs {
         if mounts
             .iter()
@@ -262,6 +348,29 @@ fn input_mounts(inputs: &[String]) -> Result<Vec<Mount>> {
         mounts.push(Mount {
             target: Some(target),
             source: Some(input.clone()),
+            typ: Some(MountTypeEnum::BIND),
+            read_only: Some(true),
+            ..Default::default()
+        });
+    }
+    for (name, output_path) in dependencies {
+        let target = format!("{CONTAINER_STORE}/{name}");
+        if let Some(existing) = mounts
+            .iter()
+            .find(|mount| mount.target.as_deref() == Some(target.as_str()))
+        {
+            return Err(anyhow!(
+                "dependency {name} and input {} would both mount at {target}: dependency outputs mount under {CONTAINER_STORE} by recipe name, so same-named inputs must be renamed",
+                existing.source.as_deref().unwrap_or_default()
+            ));
+        }
+        let source = output_path
+            .to_str()
+            .ok_or_else(|| anyhow!("dependency output path is not valid UTF-8: {:?}", output_path))?;
+        debug!("Mounting dependency {} at {}", name, target);
+        mounts.push(Mount {
+            target: Some(target),
+            source: Some(source.to_string()),
             typ: Some(MountTypeEnum::BIND),
             read_only: Some(true),
             ..Default::default()
@@ -336,7 +445,7 @@ mod tests {
 
     #[test]
     fn input_mounts_bind_read_only_under_the_container_store() {
-        let mounts = input_mounts(&inputs(&["/home/me/data/frames", "/tmp/a.txt"]))
+        let mounts = input_mounts(&inputs(&["/home/me/data/frames", "/tmp/a.txt"]), &[])
             .expect("distinct inputs mount");
         assert_eq!(mounts.len(), 2);
         assert_eq!(mounts[0].target.as_deref(), Some("/ncbuild/store/frames"));
@@ -349,13 +458,13 @@ mod tests {
 
     #[test]
     fn recipe_without_inputs_has_no_mounts() {
-        let mounts = input_mounts(&inputs(&[])).expect("no inputs to collide");
+        let mounts = input_mounts(&inputs(&[]), &[]).expect("no inputs to collide");
         assert!(mounts.is_empty());
     }
 
     #[test]
     fn same_named_inputs_are_rejected() {
-        let err = input_mounts(&inputs(&["/a/src", "/b/src"]))
+        let err = input_mounts(&inputs(&["/a/src", "/b/src"]), &[])
             .expect_err("same-named inputs collide");
         assert!(err.to_string().contains("/ncbuild/store/src"));
         assert!(err.to_string().contains("/a/src"));
@@ -364,10 +473,41 @@ mod tests {
 
     #[test]
     fn inputs_listed_twice_are_mounted_once() {
-        let mounts = input_mounts(&inputs(&["/a/src", "/a/src", "/b/lib"]))
-            .expect("exact duplicates are deduped");
+        let mounts =
+            input_mounts(&inputs(&["/a/src", "/a/src", "/b/lib"]), &[])
+                .expect("exact duplicates are deduped");
         assert_eq!(mounts.len(), 2);
         assert_eq!(mounts[0].source.as_deref(), Some("/a/src"));
         assert_eq!(mounts[1].source.as_deref(), Some("/b/lib"));
+    }
+
+    #[test]
+    fn dependency_outputs_mount_by_recipe_name() {
+        // A dependency's output mounts like an input, at its recipe
+        // name, so consumers never need the content-addressed path.
+        let deps = vec![(
+            "hello".to_string(),
+            PathBuf::from("/store/6bd851f3-hello"),
+        )];
+        let mounts = input_mounts(&inputs(&["/tmp/a.txt"]), &deps)
+            .expect("dependencies mount");
+        assert_eq!(mounts.len(), 2);
+        assert_eq!(mounts[1].target.as_deref(), Some("/ncbuild/store/hello"));
+        assert_eq!(
+            mounts[1].source.as_deref(),
+            Some("/store/6bd851f3-hello")
+        );
+        assert_eq!(mounts[1].typ, Some(MountTypeEnum::BIND));
+        assert_eq!(mounts[1].read_only, Some(true));
+    }
+
+    #[test]
+    fn dependency_colliding_with_an_input_is_rejected() {
+        let deps = vec![("src".to_string(), PathBuf::from("/store/hash-src"))];
+        let err = input_mounts(&inputs(&["/a/src"]), &deps)
+            .expect_err("dependency and input collide on one target");
+        assert!(err.to_string().contains("/ncbuild/store/src"));
+        assert!(err.to_string().contains("dependency src"));
+        assert!(err.to_string().contains("/a/src"));
     }
 }

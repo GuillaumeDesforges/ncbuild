@@ -1,0 +1,7 @@
+{
+  "name": "abs",
+  "build_docker_image": "bitnami/minideb",
+  "inputs": ["/tmp/tmp.07I5Ow2GUd/data.txt"],
+  "executable": "/bin/sh",
+  "args": ["-c", "mkdir -p $out && cp /ncbuild/store/data.txt $out/d.txt"]
+}

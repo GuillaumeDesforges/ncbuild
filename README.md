@@ -22,6 +22,7 @@ Write a recipe in `ncbuild.json`.
 - `executable`: name or path to the executable to run the build
 - `args`: arguments to pass to the executable
 - `runner`: the OCI runner to build with (see below); optional
+- `depends_on`: names of other recipes of the project to build first (see below); optional
 
 Inside the build container the layout is fixed: the output directory
 is given by the `$out` environment variable and each input is
@@ -44,8 +45,8 @@ their target path, like Nix's NAR format — not as the content they
 point to, so data read through a symlink should be a direct input.
 ncbuild copies the directory out of the container to that same path
 and prints it on success. Rebuilding a recipe whose store path already
-exists overwrites it, so the path always holds the latest build's
-output.
+exists is a cache hit: the build is skipped (see the Build graph
+section), so the path always holds the latest built output.
 
 Then run in the same folder:
 
@@ -53,12 +54,58 @@ Then run in the same folder:
 ncbuild build
 ```
 
+## Build graph
+
+A project can declare several recipes with dependencies between them:
+write a JSON array of recipes instead of a single object. A single
+object remains valid and builds exactly as before.
+
+```json
+[
+  {
+    "name": "hello",
+    "build_docker_image": "bitnami/minideb",
+    "executable": "/bin/sh",
+    "args": ["-c", "mkdir -p $out && echo 'hello' > $out/hello.txt"]
+  },
+  {
+    "name": "world",
+    "build_docker_image": "bitnami/minideb",
+    "depends_on": ["hello"],
+    "executable": "/bin/sh",
+    "args": ["-c", "mkdir -p $out && echo \"$(cat /ncbuild/store/hello/hello.txt) world\" > $out/world.txt"]
+  }
+]
+```
+
+`ncbuild build` builds every recipe of the project:
+
+- Recipes are scheduled in dependency order; a cycle is rejected
+  with an error naming it (`dependency cycle: a -> b -> a`).
+- Independent recipes build concurrently, capped at 4 containers at a
+  time.
+- A dependency's store output is bind-mounted read-only at
+  `/ncbuild/store/<recipe name>` inside each consumer's container —
+  the same flat-name scheme as inputs, keyed by the dependency's
+  recipe name, so consumers never need to know the content-addressed
+  path.
+- A dependency's build hash is folded into the consumer's hash, so
+  a dependency rebuilt from changed inputs changes every consumer's
+  store path too.
+- A recipe whose output path already exists in the store is a cache
+  hit and is skipped: ncbuild logs `Recipe <name> is up to date at
+  <path>`. Skipping is the default; to force a rebuild, delete the
+  store path. A skipped recipe's directory is not rewritten, so files
+  planted in it manually are left as they are.
+- On success ncbuild prints one output path per recipe, dependencies
+  first. A failed recipe fails the whole build.
+
 ## CLI
 
 `ncbuild build` accepts the following flags:
 
 - `--debug`: log at debug level (default info)
-- `--keep-containers`: keep the build container instead of removing it when the build fails, for inspection (ncbuild logs the container ID)
+- `--keep-containers`: keep the build container instead of removing it when the build fails, for inspection (ncbuild logs the container ID). Container names are deterministic (`ncbuild-<build hash>`), so the next build of the same recipe removes the leftover container before creating its own; a still-running one is another build of the same recipe, and that build fails with an error naming it instead of killing the container.
 - `--store`: directory for build outputs, see the Store section below
 
 ## Store
