@@ -34,6 +34,13 @@ Then run in the same folder:
 ncbuild build
 ```
 
+## CLI
+
+`ncbuild build` accepts the following flags:
+
+- `--debug`: log at debug level (default info)
+- `--keep-containers`: keep the build container instead of removing it when the build fails, for inspection (ncbuild logs the container ID)
+
 ## Runners
 
 By default ncbuild connects like the Docker CLI: it honors
