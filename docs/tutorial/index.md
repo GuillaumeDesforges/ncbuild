@@ -4,8 +4,7 @@ This lesson walks you from nothing to a two-recipe build graph. You
 will build the shipped `hello` example for real, read its output from
 the store, then start a project of your own: a recipe with an input,
 and a second recipe that consumes the first one's output. Every
-command below has been run against a live Docker daemon on this
-branch.
+command below works as written against a live Docker daemon.
 
 ## What you need
 

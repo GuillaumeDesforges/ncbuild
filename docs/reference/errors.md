@@ -27,14 +27,16 @@ the error and its cause chain are printed to stderr. Two shapes occur:
 Cheap checks run before expensive ones, so a broken project fails
 before any image is pulled:
 
-1. `ncbuild.json` is parsed and the graph validated: a bad recipe in a
-   list reports its index and the missing field; duplicate or unusable
-   names, unknown or duplicated `depends_on` entries, and cycles are
-   rejected — a cycle names its members,
-   `dependency cycle: a -> b -> a`.
+1. `ncbuild.json` is parsed and the recipe names and `depends_on`
+   entries validated: a bad recipe in a list reports its index and the
+   missing field; duplicate or unusable names, and unknown or
+   duplicated dependencies are rejected.
 2. The store root is resolved, created if missing, and probed for
    writability.
-3. Every input is resolved and hashed (a missing input fails here).
+3. The graph is planned: recipes are topologically sorted — a cycle is
+   rejected here, naming its members (`dependency cycle: a -> b ->
+   a`) — then every input is resolved and hashed (a missing input
+   fails here).
 4. Each distinct runner is resolved, validated and probed
    (`negotiate_version`), so a dead endpoint fails before the first
    image pull.
@@ -54,9 +56,10 @@ boom went bust
 recipe boom failed: container exited with status 7
 ```
 
-Nothing is printed to stdout: output paths are printed only after the
-whole build succeeds, so a failed build's stdout is empty even if
-some recipes succeeded.
+No output paths are printed on failure: paths are printed only after
+the whole build succeeds. A failed build's stdout carries only what
+the containers themselves printed to stdout; stderr carries what the
+containers printed to stderr, plus the log and error lines.
 
 Propagation:
 
@@ -81,4 +84,6 @@ container, ncbuild inspects that name:
   ncbuild-<hash> is running, wait for it to finish or remove the
   container yourself` instead of killing it.
 
-ncbuild's own containers carry the label `org.ncbuild=true`.
+ncbuild's own containers carry the label `org.ncbuild=true`. The
+label is not consulted anywhere yet (see issue 0017 on the kanban
+board); leftover handling decides by container name.

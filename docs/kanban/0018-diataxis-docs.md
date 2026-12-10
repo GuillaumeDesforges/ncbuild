@@ -104,7 +104,7 @@ Decisions:
   `Error:`/`Caused by` scaffolding for graph failures (the scheduler
   flattens chains to one line: `recipe boom failed: container exited
   with status 7`), while early-phase failures keep the multi-cause
-  chain; and a failed build prints nothing at all to stdout.
+  chain.
 - `XDG_RUNTIME_DIR` was added to the environment-variables page (it
   locates the podman socket) — the issue list omitted it.
 
@@ -128,3 +128,44 @@ release binary (`nix-shell -p rustc cargo --run "cargo build
   `tests/build_graph.sh`: both passed.
 - Link check across README.md and all 21 docs pages: 0 broken
   relative links; the three anchored links match their headings.
+
+Review fix round (one follow-up commit, after the adversarial
+review):
+
+- HIGH, falsified live by the reviewer: the claim that a failed
+  build's stdout is empty even if some recipes succeeded was wrong —
+  a container's stdout is printed with `print!` onto ncbuild's own
+  stdout. `reference/errors.md` now states the true behavior (no
+  output paths are printed on failure; a failed build's stdout
+  carries only what the containers printed to stdout, stderr the
+  container stderr plus the log and error lines), reproduced live
+  with a recipe echoing to both streams. The earlier Result note
+  above ("prints nothing at all to stdout") was wrong the same way —
+  the verification recipe only wrote to stderr — and is corrected
+  here.
+- The fail-fast order in `reference/errors.md` was wrong about cycle
+  detection: cycles are rejected in the plan (after store resolution
+  and the writability probe — verified live: a cyclic project with an
+  unwritable store root reports the store error, not the cycle). The
+  ordered list now matches the real sequence: parse -> validate ->
+  store resolve + writability -> plan (toposort/cycle, input
+  resolution + hashing) -> connect/probe -> build.
+- One-fact-one-home enforced on the flagged duplicates: the
+  "why there is no --force flag" rationale in the how-to is cut to a
+  link to `explanation/caching.md`; the container-name lifecycle
+  rule is stated in full only in `reference/errors.md` (cli.md, the
+  inspect how-to and the failure-handling explanation now restate
+  briefly and link); the store precedence list is stated in full
+  only in `reference/store.md` (cli.md and the store how-to now
+  link).
+- The `org.ncbuild=true` label is now documented with its caveat
+  (nothing consults it; leftover handling decides by name).
+- `explanation/hash-exclusions.md` lost its development-narration
+  clause ("was verified live: ..."), and the tutorial opening no
+  longer ties the page to "this branch".
+
+Fix-round verification: the HIGH reproduced live (failing recipe
+echoing to stdout — its text lands on ncbuild's stdout, no output
+paths printed, exit 1); the store-before-cycle order reproduced live;
+`cargo test` 114 passed; link check across all pages: 0 broken
+relative links, anchors resolve.

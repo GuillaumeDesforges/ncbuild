@@ -30,10 +30,11 @@ it too.
 
 ## Clean up
 
-The next build of the same recipe removes the leftover container
-before creating its own, so simply fixing the recipe and rebuilding
-also cleans up. A leftover container is only removed when that recipe
-builds again; remove it sooner with:
+Simply fixing the recipe and rebuilding also cleans up: the next build
+of the same recipe removes the leftover container first (the full
+leftover rules live in
+[error behavior](../reference/errors.md#container-name-collisions)).
+To remove it sooner:
 
 ```bash
 docker rm --force <container id>
@@ -46,5 +47,6 @@ docker rm --force <container id>
   [errors](../reference/errors.md)).
 - Without `--keep-containers`, a failed build's container is removed
   after its logs are printed.
-- A leftover container left *running* is refused, not killed: ncbuild
-  treats it as another build of the same recipe in progress.
+- A leftover container left *running* is not touched — ncbuild refuses
+  to build that recipe while it runs (see
+  [error behavior](../reference/errors.md#container-name-collisions)).

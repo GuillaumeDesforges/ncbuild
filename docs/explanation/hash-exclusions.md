@@ -41,9 +41,7 @@ A unit test closes that hole by asserting the view covers every
 recipe field except the deliberately excluded ones, so adding a
 field forces the decision "hashed or excluded" to be made explicitly.
 The `runner` exclusion itself is pinned by tests asserting the hash
-is unchanged by any runner value, and was verified live: builds of
-the same recipe over a local socket and over a forwarded tcp
-endpoint produced the same store path.
+is unchanged by any runner value.
 
 ## The other side of the tradeoff
 

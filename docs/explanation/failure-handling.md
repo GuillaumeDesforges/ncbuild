@@ -26,25 +26,28 @@ silent status field, and the error is prefixed with the recipe name.
 ## The container lifecycle
 
 A build container is named `ncbuild-<build hash>` — deterministic,
-because the hash is known before the build starts. The lifecycle
-rules follow from that name being ncbuild's own namespace:
+because the hash is known before the build starts. That name is
+ncbuild's own namespace, and the whole lifecycle follows from it
+(the rules are listed in
+[error behavior](../reference/errors.md#container-name-collisions)):
 
-- **On success or ordinary failure, the container is removed.** The
-  name is free for the next build.
-- **With `--keep-containers`, a failed build's container stays** for
-  inspection (its ID is logged), until the next build of the same
-  recipe needs the name.
-- **A stopped leftover holding the name is removed before create.**
-  A crashed run, or a previous `--keep-containers` run, can leave one;
-  the deterministic name would otherwise make the create call fail
-  with a name conflict.
+- **Removal is the default** because the name is deterministic: it
+  exists to be reused by the next build of the same recipe, not to
+  be kept around. `--keep-containers` is the deliberate exception,
+  for inspection.
+- **A stopped leftover is removed before create** because the
+  deterministic name would otherwise make the create call fail with
+  a name conflict — the leftover is ncbuild's own from a crashed run
+  or an earlier `--keep-containers` build, and nothing else can hold
+  it.
 - **A running leftover is refused, not killed.** With the
   deterministic name, a running container with the name means another
-  ncbuild build of the same recipe is live. Force-removing it would
+  ncbuild build of the same recipe is live; force-removing it would
   kill that build — precisely the bug the refusal prevents (two
   concurrent builds of the same recipe used to kill each other's
-  containers). The build fails with an error naming the recipe and
-  the container, and tells the user to wait or remove it themselves.
+  containers). Killing a build behind the user's back is worse than
+  failing with an explanation, so ncbuild fails and names the
+  container instead.
 
 ## Why deterministic names at all
 

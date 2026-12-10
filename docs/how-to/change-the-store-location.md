@@ -19,10 +19,11 @@ ncbuild build
 
 ## Permanently: `XDG_CACHE_HOME`
 
-The default store root is `$XDG_CACHE_HOME/ncbuild`, or
-`$HOME/.cache/ncbuild` when `XDG_CACHE_HOME` is not set (it must be
-absolute; a relative value is ignored). Set `XDG_CACHE_HOME` in your
-environment to move everything cached, or just accept the default.
+The default store root lives under `$XDG_CACHE_HOME/ncbuild` (or the
+`HOME` fallback); set `XDG_CACHE_HOME` in your environment to move
+everything cached. The exact default and its edge cases (the value
+must be absolute) live in the
+[store reference](../reference/store.md).
 
 ## Check what was picked
 

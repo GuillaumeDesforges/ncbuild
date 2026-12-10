@@ -18,19 +18,13 @@ Flags:
 - `--keep-containers`: keep the build container instead of removing it
   when the build fails, for inspection; ncbuild logs the container ID.
   See [how to inspect a failed build](../how-to/inspect-a-failed-build.md).
-- `--store <dir>`: directory for build outputs. Defaults to
-  `NCBUILD_STORE`, then `$XDG_CACHE_HOME/ncbuild`, then
-  `$HOME/.cache/ncbuild` (see [store](store.md)).
+- `--store <dir>`: directory for build outputs. Where it defaults to
+  is governed by the store root precedence (see [store](store.md)).
 
 `ncbuild` exits 0 on success and 1 on failure (see
-[error behavior](errors.md)).
-
-Container names are deterministic (`ncbuild-<build hash>`), so the
-next build of the same recipe removes a leftover container before
-creating its own; a still-running one is another build of the same
-recipe, and that build fails with an error naming it instead of
-killing the container (see
-[error behavior](errors.md#container-name-collisions)).
+[error behavior](errors.md)). Build container names and the
+leftover-container rules are covered in
+[error behavior](errors.md#container-name-collisions).
 
 ## `ncbuild help`, `--help`
 

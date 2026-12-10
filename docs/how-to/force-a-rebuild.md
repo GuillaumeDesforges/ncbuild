@@ -38,9 +38,7 @@ root reproduces the same `<hash>-<name>` paths).
 
 ## Why there is no flag
 
-The skip is an existence check on a content-addressed path: if the path
-exists, a build with exactly this recipe and these inputs already
-succeeded there, so rerunning cannot produce anything different —
-unless the build itself is nondeterministic. Deleting the path is the
-honest override. The tradeoffs, including the partial-output caveat,
-are covered in [caching](../explanation/caching.md).
+The skip is an existence check on a content-addressed path, so
+deleting the path is the override; the rationale and the tradeoffs
+(including the partial-output caveat) are in
+[caching](../explanation/caching.md).
