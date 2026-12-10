@@ -1,6 +1,6 @@
 # 0015 - Remote runner endpoints (ssh, tcp)
 
-Status: Backlog
+Status: In progress
 
 From the 0008 Result section: "remote endpoints (`ssh://`, `tcp://`)
 — the `unix://` form keeps the door open". Deliberately out of scope

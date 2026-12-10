@@ -1,6 +1,6 @@
 # 0016 - Support non-default Colima profiles
 
-Status: Backlog
+Status: In progress
 
 From the 0008 Result section: "non-default colima profiles: ncbuild
 always connects to the `default` profile; the error message says so".

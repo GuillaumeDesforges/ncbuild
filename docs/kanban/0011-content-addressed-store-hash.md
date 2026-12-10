@@ -1,6 +1,6 @@
 # 0011 - Content-addressed store paths
 
-Status: Backlog
+Status: In progress
 
 Blocks: 0012 (the "cache hit by hash" acceptance criterion)
 

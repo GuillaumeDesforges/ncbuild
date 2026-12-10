@@ -1,6 +1,6 @@
 # 0013 - Configurable and persistent store location
 
-Status: Backlog
+Status: In progress
 
 ## Problem
 

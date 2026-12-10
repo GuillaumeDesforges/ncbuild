@@ -1,6 +1,6 @@
 # 0014 - Document the CLI flags in the README
 
-Status: Backlog
+Status: In progress
 
 ## Problem
 

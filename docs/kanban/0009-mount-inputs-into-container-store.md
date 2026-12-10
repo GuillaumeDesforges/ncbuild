@@ -1,6 +1,6 @@
 # 0009 - Mount or copy inputs into the container store
 
-Status: Backlog
+Status: In progress
 
 ## Problem
 
