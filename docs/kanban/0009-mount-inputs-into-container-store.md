@@ -1,6 +1,6 @@
 # 0009 - Mount or copy inputs into the container store
 
-Status: In progress
+Status: Done
 
 ## Problem
 
@@ -37,6 +37,32 @@ path — `/ncbuild/store/` — regardless of where they live on the host.
 
 ## Acceptance
 
-- [ ] A recipe referencing an input finds it under `/ncbuild/store/`
-- [ ] Inputs are read-only in the container
-- [ ] README and examples updated
+- [x] A recipe referencing an input finds it under `/ncbuild/store/`
+- [x] Inputs are read-only in the container
+- [x] README updated; example inputs deferred to issue 0010 (relative
+      input paths: a committed example cannot carry a portable
+      absolute path)
+
+## Result
+
+Inputs are bind-mounted (mount, not copy: cheaper, and read-only gives
+the same protection) at `/ncbuild/store/<name>`, where `<name>` is the
+input's flat file or directory name — the naming scheme the open
+questions asked about. Store-path inputs arriving from issues
+0011/0012 will keep this flat-name scheme. Inputs listed twice are
+mounted once; two different inputs with the same name are rejected up
+front with a clear error naming both paths, and inputs without a file
+name (empty paths, `/`) are rejected before the image pull. Recipes
+without inputs are unaffected.
+
+Verified with the real Docker daemon: a recipe reading both a file and
+a directory input from `/ncbuild/store/` builds, its output contains
+the input contents, a write into a mounted input fails with
+"Read-only file system" (only the per-input mounts are read-only, not
+the store directory itself), and the host paths are no longer visible
+inside the container.
+
+The README recipe example shows the new layout. `examples/hello` was
+left without inputs on purpose: inputs must be absolute today (issue
+0010 adds relative paths), and a committed example cannot carry a
+portable absolute path.
