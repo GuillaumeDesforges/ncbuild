@@ -78,11 +78,9 @@ the default connection. The daemon is probed (`negotiate_version`)
 before the first pull, so dead sockets and API version mismatches fail
 with the endpoint named.
 
-Follow-ups (not blocking, candidate future issues):
+Follow-ups (now tracked on the board):
 
-- remote endpoints (`ssh://`, `tcp://`) — the `unix://` form keeps the
-  door open
-- non-default colima profiles: ncbuild always connects to the
-  `default` profile; the error message says so
+- remote endpoints (`ssh://`, `tcp://`) — issue 0015
+- non-default colima profiles — issue 0016
 - the store path hash covers recipe fields but not input contents:
-  changing an input's content does not change the output path
+  changing an input's content does not change the output path — issue 0011
