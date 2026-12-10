@@ -1,3 +1,4 @@
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result};
@@ -14,18 +15,13 @@ impl Store {
     ///
     /// Precedence: the `--store` flag, then the `NCBUILD_STORE`
     /// environment variable, then the default: `$XDG_CACHE_HOME/ncbuild`,
-    /// or `$HOME/.cache/ncbuild` when `XDG_CACHE_HOME` is not set.
+    /// or `$HOME/.cache/ncbuild` when `XDG_CACHE_HOME` is not set (or
+    /// not absolute, as the XDG spec requires).
     ///
     /// The store root does not change what a build produces, so like
     /// the runner it does not take part in the recipe hash.
     pub fn resolve(store_flag: Option<&str>) -> Result<Store> {
         let ncbuild_store = non_empty_var("NCBUILD_STORE");
-        let ncbuild_store = match ncbuild_store.as_deref() {
-            Some(value) => Some(value.to_str().ok_or_else(|| {
-                anyhow!("NCBUILD_STORE is not valid UTF-8: {:?}", value)
-            })?),
-            None => None,
-        };
         let xdg_cache_home = non_empty_var("XDG_CACHE_HOME");
         let home = non_empty_var("HOME");
         resolve_with(
@@ -45,13 +41,13 @@ impl Store {
     }
 }
 
-fn non_empty_var(key: &str) -> Option<std::ffi::OsString> {
+fn non_empty_var(key: &str) -> Option<OsString> {
     std::env::var_os(key).filter(|value| !value.is_empty())
 }
 
 fn resolve_with(
     store_flag: Option<&str>,
-    ncbuild_store: Option<&str>,
+    ncbuild_store: Option<&OsStr>,
     xdg_cache_home: Option<&Path>,
     home: Option<&Path>,
 ) -> Result<Store> {
@@ -60,11 +56,19 @@ fn resolve_with(
             store_path: store.to_string(),
         });
     }
+    // Decoded only after the flag loses, so a non-UTF-8 NCBUILD_STORE
+    // cannot poison an explicit valid --store.
     if let Some(store) = ncbuild_store.filter(|store| !store.is_empty()) {
+        let store = store
+            .to_str()
+            .ok_or_else(|| anyhow!("NCBUILD_STORE is not valid UTF-8: {:?}", store))?;
         return Ok(Store {
             store_path: store.to_string(),
         });
     }
+    // The XDG spec requires an absolute path; a relative value would
+    // silently write into the current directory, so ignore it.
+    let xdg_cache_home = xdg_cache_home.filter(|path| path.is_absolute());
     let default = match xdg_cache_home {
         Some(xdg_cache_home) => xdg_cache_home.join("ncbuild"),
         None => home
@@ -85,6 +89,7 @@ fn resolve_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::ffi::OsStrExt;
 
     fn resolve(
         store_flag: Option<&str>,
@@ -94,7 +99,7 @@ mod tests {
     ) -> Result<Store> {
         resolve_with(
             store_flag,
-            ncbuild_store,
+            ncbuild_store.map(OsStr::new),
             xdg_cache_home.map(Path::new),
             home.map(Path::new),
         )
@@ -129,6 +134,35 @@ mod tests {
     fn default_falls_back_to_home_cache() {
         let store = resolve(None, None, None, Some("/home/tester")).unwrap();
         assert_eq!(store.store_path(), "/home/tester/.cache/ncbuild");
+    }
+
+    #[test]
+    fn relative_xdg_cache_home_is_ignored() {
+        // The XDG spec requires an absolute path; a relative value
+        // would silently write into the current directory.
+        let store = resolve(None, None, Some("relative/xdg"), Some("/home/tester")).unwrap();
+        assert_eq!(store.store_path(), "/home/tester/.cache/ncbuild");
+    }
+
+    #[test]
+    fn non_utf8_env_does_not_poison_the_flag() {
+        // The env value is decoded only after the flag loses, so an
+        // explicit valid --store still wins over a non-UTF-8 NCBUILD_STORE.
+        let store = resolve_with(
+            Some("/flag/store"),
+            Some(OsStr::from_bytes(b"\xff\xfe")),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(store.store_path(), "/flag/store");
+    }
+
+    #[test]
+    fn non_utf8_env_without_flag_fails() {
+        let err =
+            resolve_with(None, Some(OsStr::from_bytes(b"\xff\xfe")), None, None).unwrap_err();
+        assert!(err.to_string().contains("NCBUILD_STORE"));
     }
 
     #[test]

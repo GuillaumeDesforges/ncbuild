@@ -65,3 +65,11 @@ The store root stays out of the recipe hash by construction (it is not
 a recipe field, like `runner`), so the same recipe builds the same
 `$hash-$name` path under whichever root is configured. README gained a
 "Store" section documenting the root, its precedence and `--store`.
+
+Review hardening: empty values fall through to the next source; a
+relative `XDG_CACHE_HOME` is ignored (the XDG spec requires an absolute
+value), while a relative `--store`/`NCBUILD_STORE` path is accepted
+as-is; `NCBUILD_STORE` is decoded only when the flag loses, so a
+non-UTF-8 value cannot poison a valid `--store`; and the store root is
+created (and so checked writable) before any image is pulled. The
+integration test builds into a `mktemp -d` store to stay hermetic.

@@ -25,6 +25,10 @@ fn build_cwd_inner(keep_containers: bool, store: Option<&str>) -> Result<()> {
 
     let store = Store::resolve(store)?;
     info!("Store path: {}", store.store_path());
+    // Fail before any image is pulled or container run, so an
+    // unwritable store root does not discard the build's work.
+    std::fs::create_dir_all(store.store_path())
+        .with_context(|| format!("failed to create the store root {}", store.store_path()))?;
 
     let (docker, endpoint) = connect(&recipe)?;
 

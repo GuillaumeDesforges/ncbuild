@@ -48,10 +48,16 @@ Build outputs live under a store root, one directory per recipe
 ncbuild build --store /mnt/big-disk/ncbuild
 ```
 
+An empty `--store` or `NCBUILD_STORE` value is treated as unset. A
+relative `--store` or `NCBUILD_STORE` path is used as-is, relative to
+the current directory; a relative `XDG_CACHE_HOME` is ignored (the XDG
+spec requires an absolute value) and the `$HOME` fallback applies.
+
 The default lives in the user's cache directory, so outputs survive a
 reboot. The store root does not change what a build produces: it is
 not part of the recipe hash, so the same recipe builds the same
-`$hash-$name` path under whichever root is configured.
+`$hash-$name` path under whichever root is configured. ncbuild checks
+the store root is writable before pulling anything.
 
 ## Runners
 

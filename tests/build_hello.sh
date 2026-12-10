@@ -12,7 +12,7 @@ export PATH="$PATH:$SCRIPTPATH/../target/release"
 
 cd "$SCRIPTPATH/../examples/hello"
 
-build_output_path="$(ncbuild build)"
+build_output_path="$(ncbuild build --store "$(mktemp -d)")"
 build_exit_code=$?
 echo "$build_output_path"
 
