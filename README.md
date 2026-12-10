@@ -22,7 +22,7 @@ ncbuild build
 The last line is the output path; `cat "$(ncbuild build)/hello.txt"`
 prints `hello world`. The full walkthrough — inputs, the store, a
 two-recipe graph — is the
-[tutorial](docs/tutorial/index.md).
+[tutorial](docs/public/tutorial/index.md).
 
 ## Documentation
 
@@ -33,15 +33,15 @@ It follows the
 [Diataxis](https://diataxis.fr) framework, one quadrant per reader
 need:
 
-- [Tutorial](docs/tutorial/index.md) — build your first ncbuild
+- [Tutorial](docs/public/tutorial/index.md) — build your first ncbuild
   project, start to finish.
-- [How-to guides](docs/how-to/index.md) — declare inputs, depend on
+- [How-to guides](docs/public/how-to/index.md) — declare inputs, depend on
   another recipe, change the store location, build on another daemon,
   force a rebuild, inspect a failed build.
-- [Reference](docs/reference/index.md) — the CLI, the recipe format,
+- [Reference](docs/public/reference/index.md) — the CLI, the recipe format,
   the container layout, hashing, the store, runners, environment
   variables, error behavior.
-- [Explanation](docs/explanation/index.md) — the why: the
+- [Explanation](docs/public/explanation/index.md) — the why: the
   content-addressed store, the fixed container layout, hash
   exclusions, graph scheduling, caching, failure handling.
 

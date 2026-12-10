@@ -26,4 +26,4 @@ need:
 - [Explanation](explanation/index.md) — the why behind the design.
 
 Upcoming work is planned on the [kanban
-board](kanban/index.md).
+board](https://github.com/GuillaumeDesforges/ncbuild/blob/main/docs/kanban/index.md).
