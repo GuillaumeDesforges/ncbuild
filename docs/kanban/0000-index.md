@@ -11,12 +11,11 @@ below. New issues take the next free id.
 
 ## In progress
 
-- [ ] [0010 - Relative input paths](0010-relative-input-paths.md)
-- [ ] [0012 - Schedule the build graph](0012-build-graph-scheduling.md)
+(none)
 
 ## Backlog
 
-(none)
+- [ ] [0017 - Review leftovers: container label, test portability, shared test env lock](0017-review-leftovers.md)
 
 ## Done
 
@@ -29,7 +28,9 @@ below. New issues take the next free id.
 - [x] [0007 - Mount inputs](0007-mount-inputs.md)
 - [x] [0008 - Let a project decide which OCI runner to use](0008-configurable-oci-runner.md)
 - [x] [0009 - Mount or copy inputs into the container store](0009-mount-inputs-into-container-store.md)
+- [x] [0010 - Relative input paths](0010-relative-input-paths.md)
 - [x] [0011 - Content-addressed store paths](0011-content-addressed-store-hash.md)
+- [x] [0012 - Schedule the build graph](0012-build-graph-scheduling.md)
 - [x] [0013 - Configurable and persistent store location](0013-configurable-store-location.md)
 - [x] [0014 - Document the CLI flags in the README](0014-document-cli-flags.md)
 - [x] [0015 - Remote runner endpoints (ssh, tcp)](0015-remote-runner-endpoints.md)
