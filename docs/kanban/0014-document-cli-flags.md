@@ -1,6 +1,6 @@
 # 0014 - Document the CLI flags in the README
 
-Status: In progress
+Status: Done
 
 ## Problem
 
@@ -23,5 +23,15 @@ The README documents every user-facing `ncbuild build` flag.
 
 ## Acceptance
 
-- [ ] README documents `--debug` and `--keep-containers`
-- [ ] No undocumented user-facing flags remain (grep `#[arg(long)]`)
+- [x] README documents `--debug` and `--keep-containers`
+- [x] No undocumented user-facing flags remain (grep `#[arg(long)]`)
+
+## Result
+
+Docs-only slice. Added a "CLI" section to the README between Usage
+and Runners, documenting `--debug` (log at debug level, default info)
+and `--keep-containers` (keep the failed build's container, ncbuild
+logs the container ID). Grep for `#[arg(long)]` and clap subcommands
+confirms these are the only user-facing flags (`ncbuild build` is the
+only subcommand), so no code change was needed. cargo test: 24
+passed.
